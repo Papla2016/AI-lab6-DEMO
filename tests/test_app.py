@@ -497,3 +497,24 @@ class Workflow(unittest.TestCase):
         self.login("guest")
         self.assertEqual(self.client.get("/api/archive/" + self.cid).status_code, 403)
         self.assertEqual(self.client.get("/api/lookup/" + self.cid).status_code, 403)
+
+    def test_delivery_boundaries(self):
+        self.login("adjuster")
+        self.assertEqual(self.detail()["balances"], [])
+        for bad in (None, -1, "0.001", "NaN"):
+            self.do("reserve", 422, amount=bad, component="Юрист", reason="Тест")
+        self.do("reserve", 422, amount=0, component="Юрист", reason=" ")
+        self.do("reserve", amount=0, component="Юрист", reason="Нет спора")
+        self.assertEqual(self.detail()["balances"][0]["value"], 0)
+        self.act()
+        before = self.detail()["policy"]
+        self.do("policy", 422, number="P-" + self.cid, reason="Заменить")
+        self.assertEqual(self.detail()["policy"], before)
+        self.lines[0]["price"] = -1
+        self.do("calculate", 422, lines=self.lines, act=self.act_id)
+        self.lines[0]["price"] = 259000
+        self.lines[0]["wear"] = "0.1"
+        self.assertEqual(self.calc()["total"], 21910000)
+        self.assertEqual(
+            self.client.get("/api/cases?q=квартира").json()[0]["id"], self.cid
+        )
