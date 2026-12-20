@@ -41,3 +41,9 @@ CREATE TABLE IF NOT EXISTS revocations(cid TEXT REFERENCES cases,stage INTEGER,a
 CREATE TABLE IF NOT EXISTS recoveries(id INTEGER PRIMARY KEY, cid TEXT REFERENCES cases, payment INTEGER UNIQUE REFERENCES orders, debtor TEXT, amount INTEGER, basis TEXT, actor TEXT, created TEXT);
 CREATE TABLE IF NOT EXISTS receipts(id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases,ref TEXT UNIQUE,amount INTEGER,effective TEXT,registered TEXT,actor TEXT,recovery INTEGER REFERENCES recoveries,allocated TEXT,allocator TEXT);
 CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases,actor TEXT,created TEXT,cutoff TEXT,mode TEXT,body TEXT);
+CREATE INDEX IF NOT EXISTS idx_case_files ON files(cid);
+CREATE INDEX IF NOT EXISTS idx_ledger_case ON ledger(cid);
+CREATE INDEX IF NOT EXISTS idx_audit_case ON audit(cid,seq);
+CREATE TABLE IF NOT EXISTS participants(id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases, person TEXT, role TEXT, basis TEXT, since TEXT, until_date TEXT);
+CREATE TABLE IF NOT EXISTS amendments(id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases, file INTEGER REFERENCES files, object TEXT, impact TEXT, actor TEXT, at TEXT, result TEXT, resolved_by TEXT);
+CREATE TABLE IF NOT EXISTS attachments_checked(calc INTEGER REFERENCES calculations, document INTEGER REFERENCES files, PRIMARY KEY(calc,document));

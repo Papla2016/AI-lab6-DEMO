@@ -1,113 +1,220 @@
+import os
 import secrets
-from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, HTTPException, Response
+from pathlib import Path
+
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from .core import *
+
+from . import finance, review  # noqa: F401 — register action handlers
+from .archive import api_archive
+from .claims import api_claims, latest, verified_files
+from .core import (
+    ROLES,
+    ROOT,
+    USERS,
+    actions,
+    allow,
+    audit,
+    check,
+    digest,
+    getcase,
+    init,
+    readers,
+    row,
+    rows,
+    summary,
+    tx,
+    user,
+)
+
+api = APIRouter(prefix="/api")
+api.include_router(api_archive)
+api.include_router(api_claims)
+
 
 def create(home):
     @asynccontextmanager
     async def lifespan(app):
         init(app.state.home)
         yield
-    instance=FastAPI(title='Опора дома',lifespan=lifespan)
-    instance.state.home=Path(home)
+
+    instance = FastAPI(title="Опора дома", lifespan=lifespan)
+    instance.state.home = Path(home)
+
+    @instance.middleware("http")
+    async def protect(request, call_next):
+        from time import perf_counter
+
+        started = perf_counter()
+        response = await call_next(request)
+        response.headers["Server-Timing"] = (
+            f"app;dur={(perf_counter() - started) * 1000:.2f}"
+        )
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if not request.url.path.startswith("/docs"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            )
+        return response
+
     instance.include_router(api)
-    instance.mount('/',StaticFiles(directory=ROOT.parent/'static',html=True))
+    instance.mount("/", StaticFiles(directory=ROOT.parent / "static", html=True))
     return instance
 
-from fastapi import APIRouter
-api=APIRouter(prefix='/api')
-from .claims import api_claims
-from . import finance
-from . import review
-from .archive import api_archive
-api.include_router(api_archive)
-api.include_router(api_claims)
 
 class Login(BaseModel):
-    login:str=Field(max_length=32)
-    password:str=Field(max_length=200)
+    login: str = Field(max_length=32)
+    password: str = Field(max_length=200)
 
-@api.post('/login')
-def login(p:Login,r:Request,response:Response):
+
+@api.post("/login")
+def login(p: Login, r: Request, response: Response):
     with tx(r) as db:
-        a=row(db,'SELECT * FROM users WHERE login=? AND active=1',p.login)
-        check(a and secrets.compare_digest(a['digest'],digest(p.password,a['salt'])),'Проверьте логин и пароль',401)
-        sid=secrets.token_urlsafe()
-        csrf=secrets.token_urlsafe()
-        db.execute('DELETE FROM sessions WHERE token=? OR expires<=unixepoch()',(r.cookies.get('sid',''),))
-        db.execute('INSERT INTO sessions VALUES(?,?,?,unixepoch()+28800)',(sid,p.login,csrf))
-        audit(db,p.login,None,'Вход')
-        response.set_cookie('sid',sid,httponly=True,samesite='strict',secure=r.url.scheme=='https')
-        return dict(csrf=csrf,role=a['role'])
+        a = row(db, "SELECT * FROM users WHERE login=? AND active=1", p.login)
+        check(
+            a and secrets.compare_digest(a["digest"], digest(p.password, a["salt"])),
+            "Проверьте логин и пароль",
+            401,
+        )
+        sid = secrets.token_urlsafe()
+        csrf = secrets.token_urlsafe()
+        db.execute(
+            "DELETE FROM sessions WHERE token=? OR expires<=unixepoch()",
+            (r.cookies.get("sid", ""),),
+        )
+        db.execute(
+            "INSERT INTO sessions VALUES(?,?,?,unixepoch()+28800)", (sid, p.login, csrf)
+        )
+        audit(db, p.login, None, "Вход")
+        response.set_cookie(
+            "sid", sid, httponly=True, samesite="strict", secure=r.url.scheme == "https"
+        )
+        return {"csrf": csrf, "role": a["role"]}
 
-@api.post('/logout')
-def logout(r:Request,response:Response):
+
+@api.post("/logout")
+def logout(r: Request, response: Response):
     with tx(r) as db:
-        user(db,r)
-        db.execute('DELETE FROM sessions WHERE token=?',(r.cookies.get('sid'),))
-        response.delete_cookie('sid')
+        user(db, r)
+        db.execute("DELETE FROM sessions WHERE token=?", (r.cookies.get("sid"),))
+        response.delete_cookie("sid")
 
-@api.get('/me')
-def me(r:Request):
-    with tx(r,False) as db:
-        u=user(db,r)
-        return {**u,'roles':ROLES,'users':rows(db,'SELECT login,role,active FROM users') if u['role']=='admin' else []}
 
-@api.post('/users/{login}')
-def toggle(login:str,r:Request):
+@api.get("/me")
+def me(r: Request):
+    with tx(r, False) as db:
+        u = user(db, r)
+        return {
+            **u,
+            "roles": ROLES,
+            "users": rows(db, "SELECT login,role,active FROM users")
+            if u["role"] == "admin"
+            else [],
+        }
+
+
+@api.post("/users/{login}")
+def toggle(login: str, r: Request):
     with tx(r) as db:
-        u=user(db,r)
-        allow(u,'admin')
-        check(login in USERS and login!='admin','Недопустимый пользователь')
-        db.execute('UPDATE users SET active=1-active WHERE login=?',(login,))
-        db.execute('DELETE FROM sessions WHERE login=?',(login,))
-        audit(db,u['login'],None,'Изменение доступа',login)
+        u = user(db, r)
+        allow(u, "admin")
+        check(login in USERS and login != "admin", "Недопустимый пользователь")
+        db.execute("UPDATE users SET active=1-active WHERE login=?", (login,))
+        db.execute("DELETE FROM sessions WHERE login=?", (login,))
+        audit(db, u["login"], None, "Изменение доступа", login)
 
-@api.get('/cases')
-def queue(r:Request,q:str=''):
-    with tx(r,False) as db:
-        u=user(db,r)
-        if u['role']=='admin':return []
-        cases=rows(db,"SELECT * FROM cases WHERE dept=? AND (?!='expert' OR expert=?) ORDER BY rowid DESC",u['dept'],u['role'],u['login'])
-        return [v for c in cases if q.casefold() in str(v:=summary(c,u)).casefold()]
 
-@api.get('/cases/{cid}')
-def detail(cid:str,r:Request):
+@api.get("/cases")
+def queue(r: Request, q: str = ""):
+    with tx(r, False) as db:
+        u = user(db, r)
+        if u["role"] == "admin":
+            return []
+        # Keep the queue bounded. The exact case lookup uses the primary key.
+        db.create_function("fold", 1, lambda text: (text or "").casefold())
+        allow_contact = u["role"] not in ("expert", "control")
+        return [
+            summary(c, u)
+            for c in db.execute(
+                """SELECT * FROM cases WHERE dept=? AND (? != 'expert' OR expert=?)
+               AND (?='' OR instr(fold(id || ' ' || description || ' ' || status || ' ' ||
+                   coalesce(property,'') || ' ' || CASE WHEN ? THEN coalesce(contact,'') ELSE '' END),?)>0)
+               ORDER BY rowid DESC LIMIT 100""",
+                (u["dept"], u["role"], u["login"], q, allow_contact, q.casefold()),
+            )
+        ]
+
+
+@api.get("/lookup/{cid}")
+def lookup(cid: str, r: Request):
+    with tx(r, False) as db:
+        u = user(db, r)
+        return summary(getcase(db, u, cid), u)
+
+
+@api.get("/cases/{cid}")
+def detail(cid: str, r: Request):
     with tx(r) as db:
-        u=user(db,r)
-        c=getcase(db,u,cid)
-        out=summary(c,u)
-        for reader in readers:reader(db,u,c,out)
-        if u['role'] not in ('expert','intake'):
-            out['audit']=rows(db,'SELECT * FROM audit WHERE cid=? ORDER BY seq DESC',cid)
-            out['tasks']=rows(db,'SELECT * FROM tasks WHERE cid=? ORDER BY id DESC',cid)
+        u = user(db, r)
+        c = getcase(db, u, cid)
+        out = summary(c, u)
+        for reader in readers:
+            reader(db, u, c, out)
+        if u["role"] not in ("expert", "intake"):
+            out["audit"] = rows(
+                db, "SELECT * FROM audit WHERE cid=? ORDER BY seq DESC", cid
+            )
+            out["tasks"] = rows(
+                db, "SELECT * FROM tasks WHERE cid=? ORDER BY id DESC", cid
+            )
         return out
 
-@api.post('/cases/{cid}/{op}')
-def command(cid:str,op:str,p:dict,r:Request):
-    actor=None
+
+@api.post("/cases/{cid}/{op}")
+def command(cid: str, op: str, p: dict, r: Request):
+    actor = None
+    authorized = False
     try:
         with tx(r) as db:
-            u=user(db,r)
-            actor=u['login']
-            c=getcase(db,u,cid)
-            check(op in actions,'Неизвестная операция',404)
-            fn,roles,closed=actions[op]
-            allow(u,*roles)
-            if u['role']=='adjuster':
-                check(c['owner']==actor,'Дело назначено другому урегулировщику',403)
-            check(closed or c['status']!='Закрыто','Нужен пересмотр дела')
-            check(c['rev']==p.get('rev'),'Дело изменилось. Обновите карточку',409)
-            result=fn(db,u,c,p) or {}
-            db.execute('UPDATE cases SET rev=rev+1 WHERE id=?',(cid,))
-            audit(db,actor,cid,op,result.get('note',''))
+            u = user(db, r)
+            actor = u["login"]
+            c = getcase(db, u, cid)
+            authorized = True
+            check(op in actions, "Неизвестная операция", 404)
+            fn, roles, closed = actions[op]
+            allow(u, *roles)
+            if u["role"] == "adjuster":
+                check(c["owner"] == actor, "Дело назначено другому урегулировщику", 403)
+            check(closed or c["status"] != "Закрыто", "Нужен пересмотр дела")
+            check(c["rev"] == p.get("rev"), "Дело изменилось. Обновите карточку", 409)
+            if op in ("approve", "send", "close"):
+                check(
+                    not row(
+                        db,
+                        "SELECT 1 FROM amendments WHERE cid=? AND result IS NULL",
+                        cid,
+                    ),
+                    "Требуется разбор новых условий руководителем",
+                )
+            result = fn(db, u, c, p) or {}
+            if op == "approve":
+                verified_files(
+                    db, c, r.app.state.home, latest(db, "calculations", c)["id"]
+                )
+            db.execute("UPDATE cases SET rev=rev+1 WHERE id=?", (cid,))
+            audit(db, actor, cid, op, result.get("note", ""))
             return result
     except HTTPException as e:
         if actor and op in actions:
-            with tx(r) as db:audit(db,actor,cid,op,str(e.detail),'Отказ')
+            with tx(r) as db:
+                audit(
+                    db, actor, cid if authorized else None, op, str(e.detail), "Отказ"
+                )
         raise
 
-app=create(os.getenv('OPORA_HOME','var'))
+
+app = create(os.getenv("OPORA_HOME", "var"))

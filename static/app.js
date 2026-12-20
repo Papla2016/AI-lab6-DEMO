@@ -1,200 +1,1357 @@
-'use strict';
-const $=s=>document.querySelector(s), root=$('#root');
-const esc=x=>String(x??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const rub=x=>x==null?'—':(x/100).toLocaleString('ru-RU',{minimumFractionDigits:2})+' ₽';
-const date=x=>String(x||'').slice(0,19).replace('T',' ');
-const today=()=>new Date().toISOString().slice(0,10);
-let me,c,cid,tab='Обзор',cases=[],query='',timer;
-const roles={intake:'Приём',adjuster:'Урегулирование',expert:'Эксперт',manager:'Руководитель',finance:'Финансы',checker:'Финансы · проверка',reviewer:'Пересмотр',control:'Контроль',lawyer:'Юрист',admin:'Администратор',guest:'Второй эксперт',north:'Руководитель · Север'};
-const brand='<div class="brand"><svg viewBox="0 0 40 40"><path fill="#8fe0bc" d="M20 1 38 14v14L20 39 2 28V14z"/><path fill="#134d50" d="M9 17 20 9l11 8v9l-8 5V20h-6v11l-8-5z"/></svg>Опора дома</div>';
-function toast(text,err=false){
- clearTimeout(timer);const t=$('#toast');t.hidden=false;t.className=err?'err':'';t.textContent=text;timer=setTimeout(()=>t.hidden=true,5500);
+"use strict";
+const $ = (s) => document.querySelector(s),
+  root = $("#root");
+const esc = (x) =>
+  String(x ?? "—").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const rub = (x) =>
+  x == null
+    ? "—"
+    : (x / 100).toLocaleString("ru-RU", { minimumFractionDigits: 2 }) + " ₽";
+const date = (x) =>
+  String(x || "")
+    .slice(0, 19)
+    .replace("T", " ");
+const today = () => new Date().toISOString().slice(0, 10);
+let me,
+  c,
+  cid,
+  tab = "Обзор",
+  cases = [],
+  query = "",
+  timer;
+const roles = {
+  intake: "Приём",
+  adjuster: "Урегулирование",
+  expert: "Эксперт",
+  manager: "Руководитель",
+  finance: "Финансы",
+  checker: "Финансы · проверка",
+  reviewer: "Пересмотр",
+  control: "Контроль",
+  lawyer: "Юрист",
+  admin: "Администратор",
+  guest: "Второй эксперт",
+  north: "Руководитель · Север",
+};
+const brand =
+  '<div class="brand"><svg viewBox="0 0 40 40"><path fill="#8fe0bc" d="M20 1 38 14v14L20 39 2 28V14z"/><path fill="#134d50" d="M9 17 20 9l11 8v9l-8 5V20h-6v11l-8-5z"/></svg>Опора дома</div>';
+function toast(text, err = false) {
+  clearTimeout(timer);
+  const t = $("#toast");
+  t.hidden = false;
+  t.className = err ? "err" : "";
+  t.textContent = text;
+  timer = setTimeout(() => (t.hidden = true), 5500);
 }
-async function api(url,data){
- const opt={headers:{'X-CSRF':me?.csrf||''}};
- if(data){opt.method='POST';if(data instanceof FormData)opt.body=data;
- else{opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(data)}}
- const res=await fetch('/api'+url,opt);
- if(res.status===401 && url!='/login'){signIn();throw Error('Войдите в систему')}
- const value=await res.json().catch(()=>null);
- if(!res.ok)throw Error(typeof value?.detail==='string'?value.detail:'Ошибка запроса · '+res.status);
- return value
-}
-const box=(title,body)=>'<section class="box"><h2>'+esc(title)+'</h2>'+body+'</section>';
-const grid=x=>'<div class="grid">'+x+'</div>';
-const info=data=>'<div class="fields">'+Object.entries(data).map(([k,v])=>'<div><small>'+esc(k)+'</small>'+esc(v)+'</div>').join('')+'</div>';
-const table=(heads,rows)=>rows.length?'<div class="scroll"><table><thead><tr>'+heads.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>Записей пока нет</p>';
-function input(k,label,v='',type='text',required=true){
- return '<label>'+esc(label)+'<input name="'+k+'" type="'+type+'" value="'+esc(v)+'" '+(required?'required':'')+(type=='number'?' step="any" min="0"':'')+'></label>'
-}
-const money=(k,l,v)=>input(k,l,v,'number');
-const select=(k,l,opts)=>'<label>'+esc(l)+'<select name="'+k+'">'+opts.map(o=>'<option value="'+esc(Array.isArray(o)?o[0]:o)+'">'+esc(Array.isArray(o)?o[1]:o)+'</option>').join('')+'</select></label>';
-const tick=(k,l,on=false)=>'<label class="check"><input type="checkbox" name="'+k+'" '+(on?'checked':'')+'> '+esc(l)+'</label>';
-const hidden=(k,v)=>'<input type="hidden" name="'+k+'" value="'+esc(v)+'">';
-const form=(op,html,label)=>'<form data-op="'+op+'">'+html+'<button>'+esc(label)+'</button></form>';
-const reason=(v='')=>input('reason','Основание',v);
-const btn=(action,text,key='',cls='light')=>'<button type="button" class="'+cls+'" data-action="'+action+'" data-key="'+esc(key)+'">'+esc(text)+'</button>';
-const is=(...a)=>a.includes(me.role);
-const mine=()=>is('adjuster')&&me.login===c.owner;
-function signIn(){
- me=null;
- root.innerHTML='<div class="welcome"><div class="entry"><div class="intro">'+brand+'<h1>Урегулирование<br>убытков</h1><p>Дела, осмотры и выплаты по имущественному страхованию</p><svg class="art" viewBox="0 0 500 215" fill="none" stroke="#92d7b6" stroke-width="1.5"><path d="M-20 210 172 95 352 199M29 225l144-84 128 74M172 95v46M333 186V84l105-62 85 48M438 22v135l-101 59M267 150V70L375 6l63 16M267 70l66 14M350 184v-69l64-38v69zM227 126V42L152 0 77 44v109M152 0v106M77 44l75 45 75-47M104 137V88l25 15v20M438 157l84 45"/><path fill="#a0e3c3" d="M374 137v-22l16-10v22z"/></svg></div><div class="sign"><p>Учебная среда · А.17</p><h1>Вход в систему</h1>'+form('login',select('login','Учётная запись',Object.entries(roles).map(([k,v])=>[k,v+' · '+k]))+input('password','Пароль','','password'),'Войти')+'<small>Только синтетические данные. Договоры и банк работают в режиме MOCK.</small></div></div></div>';
-}
-async function start(){
- me=await api('/me');cid=sessionStorage.getItem('cid');tab='Обзор';query='';await refresh()
-}
-async function refresh(){
- cases=await api('/cases');
- if(!cases.some(x=>x.id===cid))cid=cases.at(-1)?.id;
- c=cid?await api('/cases/'+cid):null;
- if(cid)sessionStorage.setItem('cid',cid);
- render()
-}
-function list(){
- const visible=cases.filter(x=>[x.id,x.description,x.contact,x.property,x.status].join(' ').toLowerCase().includes(query.toLowerCase()));
- return visible.map(x=>'<button class="queue '+(x.id===cid?'chosen':'')+'" data-action="pick" data-key="'+esc(x.id)+'"><b>'+esc(x.id)+'</b><span>'+esc(x.description)+'</span><small>'+esc(x.status)+' · '+esc(x.received)+'</small></button>').join('')||'<p>Нет доступных дел</p>'
-}
-function render(){
- const nav=is('intake')?['Обзор','Материалы','Обращения']:is('expert')?['Обзор','Осмотр','Материалы']:['Обзор','Материалы','Осмотр','Расчёт','Финансы','Обращения','Срезы','История'];
- root.innerHTML='<div class="bar"><div class="top"><div class="row">'+brand+'<span class="tag">Учебный стенд · MOCK</span></div><div class="row"><div><b>'+esc(roles[me.login])+'</b><br><small>'+esc(me.login)+' · '+esc(me.dept)+'</small></div>'+btn('refresh','Обновить')+btn('logout','Выйти')+'</div></div></div><div class="page"></div>';
- if(is('admin')){
-  $('.page').innerHTML=box('Доступ сотрудников',me.users.filter(x=>x.login!='admin').map(x=>'<div class="toolbar line">'+esc(x.login+' · '+roles[x.login])+btn('toggle',x.active?'Заблокировать':'Восстановить',x.login)+'</div>').join(''));return
- }
- const sidebar='<div class="panel"><div class="toolbar"><h2>Дела · '+cases.length+'</h2>'+(is('intake')?btn('new','+ Принять'):'')+'</div><input id="search" aria-label="Поиск" placeholder="Поиск по делам" value="'+esc(query)+'"><div id="list">'+list()+'</div></div>';
- let body='<p>Нет назначенных дел. Обновите список после назначения.</p>';
- if(tab==='new')body=box('Регистрация обращения',form('register',grid(input('contact','Контакт','new@example.invalid')+input('description','Описание повреждения')+input('received','Поступило',today(),'date')+input('start','Начало события','','date',false)+input('end','Конец интервала','','date',false)+input('external','Ключ сообщения',crypto.randomUUID?.()||String(Date.now()))),'Зарегистрировать'));
- else if(c){
-  const calc=c.calcs?.filter(x=>x.stage===c.stage).at(-1);
-  const paid=c.ledger?.filter(x=>x.kind==='Оплата'&&x.component==='Возмещение').reduce((s,x)=>s-x.amount,0);
-  const metrics=c.calcs?'<div class="stats">'+[['Признано · этап',calc?.gross],['Согласовано · этап',calc?.decision?.verdict==='approved'?calc.total:null],['Выплачено за всё время',paid],['Резерв возмещения',c.balances.find(x=>x.component==='Возмещение')?.value]].map(([k,v])=>'<div class="metric"><small>'+k+'</small><b>'+rub(v)+'</b></div>').join('')+'</div>':'';
-  body='<div class="toolbar"><h1>'+esc(c.id)+'</h1><div class="row"><small>Этап '+c.stage+' · v'+c.rev+'</small><span class="badge">'+esc(c.status)+'</span></div></div>'+metrics+'<div class="tabs">'+nav.map(v=>btn('tab',v,v,v===tab?'active':'')).join('')+'</div>'+({'Обзор':overview,'Материалы':files,'Осмотр':acts,'Расчёт':calculate,'Финансы':finance,'История':historyView,'Обращения':reviewPanel,'Срезы':reports}[tab])();
- }
- $('.page').innerHTML='<div class="layout">'+sidebar+'<div class="work">'+body+'</div></div>';
- $('#search').oninput=e=>{query=e.target.value;$('#list').innerHTML=list()}
-}
-function overview(){
- let html=box('Карточка обращения',info({'Повреждение':c.description,'Событие':c.event,'Дата события':c.event_from?c.event_from+(c.event_to!==c.event_from?' — '+c.event_to:''):'Требует уточнения','Дата приёма':c.received,'Заявитель':c.contact,'Урегулировщик':c.owner,'Эксперт':c.expert,'Следующий шаг':({'Принято':'Уточнить договор','Уточнение':'Повторить запрос','Покрытие':'Назначить осмотр','Осмотр':'Получить акт','Акт получен':'Рассчитать ущерб','Согласование':'Решение руководителя','Доработка':'Новая версия расчёта','Утверждено':'Распределить сумму','Оплата':'Проверить движения и закрытие','Закрыто':'Архив и пересмотр','Пересмотр':'Дополнительный осмотр'})[c.status]}));
- if(!c.calcs)return html;
- if(c.sample!=null)html+=box('Контрольный набор А.17',info({'Ущерб по примеру':rub(c.sample),'Франшиза':rub(c.deductible),'Объект':c.property}));
- const p=c.policy;
- if(p)html+=box('Снимок договора · MOCK',info({'Номер':p.number,'Условия':p.version,'Период':p.start+' — '+p.end,'Риск':p.risk,'Объекты':p.objects.join(', '),'Лимит':rub(p.limit),'Франшиза':rub(p.deductible),'Выгодоприобретатель':p.beneficiary,'Основание':p.reason,'Автор':p.author}));
- else if(mine())html+=box('Проверка покрытия · MOCK','<p>Учебные условия действуют в 2027 году. Для проверки сбоев укажите OFFLINE, UNKNOWN или INCOMPLETE.</p>'+form('policy',grid(input('number','Договор','P-'+cid)+(!c.event_from?input('date','Уточнённая дата','','date'):'')+reason()),'Подтвердить покрытие'));
- if(c.reviews.length)html+=box('Вопросы пересмотра',table(['Этап','Основание','Проверяющий','Файл'],c.reviews.map(x=>[x.stage,x.question,x.reviewer,x.file])));
- if(c.status!=='Закрыто'&&mine()&&current()?.decision?.verdict==='approved')html+=box('Закрытие дела',form('close',grid(input('reason','Заключение для заявителя')),'Проверить и закрыть'));
- if(c.closings.length)html+=box('Заключения',table(['Этап','Итог','Проведено','Автор'],c.closings.map(x=>[x.stage,x.conclusion,rub(x.paid),x.actor])));
- if(c.status==='Закрыто'){
-  if(mine()||is('manager'))html+=box('Итоговое уведомление',form('letter',grid(input('address','Адрес',c.contact)+tick('confirm','Заключение и адресат проверены')),'Сохранить в журнале'));
-  if(is('manager'))html+=box('Допуск пересмотра','<p>Сначала оператор принимает новые материалы. Выберите проверенный файл.</p>'+form('reopen',grid(select('file','Доказательство',c.files.map(f=>[f.id,f.name]))+reason()+select('reviewer','Независимый проверяющий',['reviewer','adjuster'])+input('representative','Адрес представителя')+input('expires','Полномочия до','','date')),'Открыть новый этап'));
- }
- return html
-}
-function files(){
- return box('Материалы',c.files.map(f=>'<div class="line"><a href="/api/files/'+f.id+'">'+esc(f.name)+'</a> · '+esc(f.actor)+' · '+date(f.at)+'<br><small>'+esc(f.sha)+'</small></div>').join('')+((is('intake')||((is('expert')||mine())&&c.status!=='Закрыто'))?form('upload','<p>TXT, PDF, PNG · до 30 файлов, до 80 МБ каждый</p><input type="file" name="files" multiple required>','Принять материалы'):''))
-}
-function acts(){
- if(is('expert'))return box('Новый акт · этап '+c.stage,form('act',grid(input('visit','Посещение',today(),'date')+input('facts','Наблюдения')+input('statement','Со слов заявителя')+input('cause','Вероятная причина'))+'<div id="items">'+actLine('Потолок',1,180000)+actLine('Встроенный шкаф',1,80000,true)+actLine('Обогреватель',1,12000,true)+'</div>'+btn('add','+ Позиция')+' ','Передать акт'));
- let html='';
- if((mine()||is('manager'))&&c.policy&&c.status!=='Закрыто'&&current()?.decision?.verdict!=='approved')html+=box('Поручение эксперту',form('assign',grid(select('expert','Исполнитель',['expert','guest'])+reason()),'Назначить осмотр'));
- return html+c.acts.map(x=>box('Акт №'+x.id+' · '+x.expert,info({'Посещение':x.body.visit,'Факты':x.body.facts,'Со слов':x.body.statement,'Причина':x.body.cause})+table(['Позиция','Объект','Объём','Цена'],x.body.lines.map(l=>[l.name,l.object,l.qty+' '+l.unit,rub(l.price)])))).join('')
-}
-function actLine(n='',q=1,p=0,f=false){
- const opts=['Помещение','Имущество'];
- return '<div class="line item">'+grid(input('name','Позиция',n)+select('object','Объект',f?opts.reverse():opts)+input('unit','Единица','шт')+money('qty','Количество',q)+money('price','Цена, ₽',p))+btn('remove','Убрать')+'</div>'
-}
-function current(){return c.calcs.filter(x=>x.stage===c.stage).at(-1)}
-function calculate(){
- let html='';
- const a=c.acts.filter(x=>x.stage===c.stage).at(-1),v=current();
- if(v&&!v.decision&&is('manager')&&c.status==='Согласование')html+=box('Решение руководителя',form('approve',grid(reason()),'Утвердить расчёт')+form('return',grid(input('reason','Замечание')),'Вернуть на доработку'));
- if(mine()&&a&&!c.expert&&c.status!=='Закрыто'&&v?.decision?.verdict!=='approved')html+=box('Оценка по акту №'+a.id,form('calculate',hidden('act',a.id)+a.body.lines.map(l=>'<div class="line item"><b>'+esc(l.name)+' · '+esc(l.qty)+' '+esc(l.unit)+'</b>'+grid(tick('included','Включить',true)+money('price','Цена, ₽',l.price/100)+money('wear','Износ от 0 до 1',0)+reason())+'</div>').join(''),'Сохранить и направить'));
- return html+[...c.calcs].reverse().map(x=>box('Расчёт №'+x.id+' · этап '+x.stage,info({'Автор':x.author,'Ущерб':rub(x.gross),'Франшиза':rub(x.fee),'Итог':rub(x.total),'Изменение':rub(x.delta),'Решение':x.decision?(x.decision.verdict==='approved'?'Утверждено':'Возврат')+' · '+x.decision.actor+' · '+x.decision.comment:'Без решения'})+table(['Позиция','Цена','Износ','Признано','Основание'],x.body.map(l=>[l.name,rub(l.approved_price),l.wear,rub(l.amount),l.reason])))).join('')||'<p>Сначала получите акт осмотра</p>'
-}
-function part(n='',s=1){return '<div class="line item">'+grid(input('recipient','Получатель',n)+input('basis','Основание права')+money('share','Доля от 0 до 1',s))+btn('remove','Убрать')+'</div>'}
-function finance(){
- const open=c.status!=='Закрыто',fin=is('finance')&&open;
- let html=box('Резервы',info(Object.fromEntries(['Возмещение','Эксперт','Юрист'].map(k=>[k,rub(c.balances.find(x=>x.component===k)?.value)])))+((fin||mine()&&open)?'<details><summary>Пересмотреть оценку</summary>'+form('reserve',grid(select('component','Компонент',['Возмещение','Эксперт','Юрист'])+money('amount','Новый остаток, ₽')+reason()),'Сохранить оценку')+'</details>':''));
- for(const task of c.tasks.filter(t=>!t.resolution))html+=box(task.title,fin?form('resolve',hidden('id',task.id)+grid(reason()),'Завершить разбор'):'Ожидает финансового специалиста');
- if(current()?.decision?.verdict==='approved'&&current().total){
-  if(!c.allocations.length&&fin)html+=box('Доли возмещения',form('allocate','<div id="parts">'+part(c.policy.beneficiary)+'</div>'+btn('part','+ Получатель')+grid(tick('confirm','Подтверждаю остаток последней строке')),'Распределить'));
-  for(const a of c.allocations){
-   const left=a.amount-c.orders.filter(o=>o.allocation===a.id&&o.state!=='Заменено').reduce((s,o)=>s+o.amount,0);
-   html+=box(a.recipient+' · '+rub(a.amount),info({'Доля':a.share,'Основание':a.basis,'Доступно':rub(left)})+(fin&&left>0?form('order',hidden('allocation',a.id)+grid(money('amount','К перечислению, ₽',left/100)+input('account','Учебный счёт','TEST-'+a.id)),'Создать распоряжение'):''))
+async function api(url, data) {
+  const opt = { headers: { "X-CSRF": me?.csrf || "" } };
+  if (data) {
+    opt.method = "POST";
+    if (data instanceof FormData) opt.body = data;
+    else {
+      opt.headers["Content-Type"] = "application/json";
+      opt.body = JSON.stringify(data);
+    }
   }
- }
- for(const o of [...c.orders].reverse()){
-  let controls='';
-  const key=hidden('id',o.id);
-  if(fin&&o.stage===c.stage){
-   if(o.state==='Проверка')controls+=o.creator===me.login?'<p>Нужен другой финансовый специалист для проверки</p>':form('verify',key,'Подтвердить реквизиты');
-   if(['Готово','Отправлено'].includes(o.state))controls+=form('send',key,o.sent?'Повторить отправку с тем же ключом':'Отправить в банк · MOCK');
-   if(o.allocation&&['Отказ','Проверка','Готово'].includes(o.state))controls+='<details><summary>Заменить реквизиты</summary>'+form('replace',key+grid(input('account','Новый счёт','TEST-')+reason()),'Выпустить замену')+'</details>';
-   if(['Отправлено','Проведено'].includes(o.state))controls+='<details '+(o.paid?'':'open')+'><summary>Ответ банка · MOCK</summary>'+form('bank',key+grid(input('reference','ID подтверждения','BANK-'+o.id)+input('version','Версия',o.version)+money('amount','Сумма, ₽',o.amount/100)+input('currency','Валюта','RUB')+input('effective','Дата действия',o.paid||today(),'date')+select('result','Результат',['Проведено','Отказ'])+input('reason','Причина отказа','Счёт закрыт')),'Принять результат')+'</details>'
+  const res = await fetch("/api" + url, opt);
+  if (res.status === 401 && url != "/login") {
+    signIn();
+    throw Error("Войдите в систему");
   }
-  html+=box('№'+o.id+' · '+o.state+' · '+rub(o.amount),info({'Получатель':o.recipient,'Назначение':o.component,'Версия':o.version,'Заменяет':o.previous,'Автор':o.creator,'Проверил':o.verifier,'Основание':o.reason,...(fin?{'Счёт':o.account}:{})})+controls)
- }
- if(fin)html+=box('Общий счёт эксперта',form('bill',grid(input('ref','Номер счёта')+money('amount','Сумма, ₽')+select('other','Второе дело',cases.filter(x=>x.id!==cid&&x.status!=='Закрыто').map(x=>x.id))),'Принять счёт'));
- for(const b of c.bills)html+=box('Счёт '+b.ref+' · '+rub(b.amount),info({[b.cid]:rub(b.first),[b.other]:rub(b.first?b.amount-b.first:null),'Правило':b.rule,'Состояние':b.state||'Не распределён'})+(is('manager')&&b.cid===cid&&!b.oid?form('split_bill',hidden('id',b.id)+grid(money('first','На '+cid+', ₽')+input('rule','Правило распределения')),'Утвердить и распределить'):''));
- return html+box('Движения · RUB',table(['Действие','Компонент','Изменение','Остаток','Основание','Дата'],c.ledger.map(x=>[x.kind,x.component,rub(x.amount),rub(x.after),x.reason,x.effective])))
+  const value = await res.json().catch(() => null);
+  if (!res.ok)
+    throw Error(
+      typeof value?.detail === "string"
+        ? value.detail
+        : "Ошибка запроса · " + res.status,
+    );
+  return value;
 }
-function historyView(){
- return (is('control','manager','adjuster')?'<p><a href="/api/archive/'+cid+'">Скачать архив с описью</a></p>':'')+box('Журнал уведомлений',table(['Адрес','Текст','UTC'],c.letters.map(x=>[x.address,x.body,date(x.at)])))+box('Сообщения банка · MOCK',table(['ID','Результат','UTC'],c.messages.map(x=>[x.reference,x.result,date(x.at)])))+box('История операций',table(['UTC','Автор','Операция','Итог','Детали'],c.audit.map(x=>[date(x.at),x.actor,x.action,x.result,x.detail])))
+const box = (title, body) =>
+  '<section class="box"><h2>' + esc(title) + "</h2>" + body + "</section>";
+const grid = (x) => '<div class="grid">' + x + "</div>";
+const info = (data) =>
+  '<div class="fields">' +
+  Object.entries(data)
+    .map(([k, v]) => "<div><small>" + esc(k) + "</small>" + esc(v) + "</div>")
+    .join("") +
+  "</div>";
+const table = (heads, rows) =>
+  rows.length
+    ? '<div class="scroll"><table><thead><tr>' +
+      heads.map((h) => "<th>" + esc(h) + "</th>").join("") +
+      "</tr></thead><tbody>" +
+      rows
+        .map(
+          (r) =>
+            "<tr>" + r.map((v) => "<td>" + esc(v) + "</td>").join("") + "</tr>",
+        )
+        .join("") +
+      "</tbody></table></div>"
+    : "<p>Записей пока нет</p>";
+function input(k, label, v = "", type = "text", required = true) {
+  return (
+    "<label>" +
+    esc(label) +
+    '<input name="' +
+    k +
+    '" type="' +
+    type +
+    '" value="' +
+    esc(v) +
+    '" ' +
+    (required ? "required" : "") +
+    (type == "number" ? ' step="any" min="0"' : "") +
+    "></label>"
+  );
 }
-root.addEventListener('click',async e=>{
- const b=e.target.closest('[data-action]');if(!b)return;
- const {action:a,key:k}=b.dataset;
- try{
- if(a==='pick'){cid=k;tab='Обзор';await refresh()}
- if(a==='tab'||a==='new'){tab=k||'new';render()}
- if(a==='logout'){await api('/logout',{});signIn()}
- if(a==='refresh')await refresh();
- if(a==='toggle'){await api('/users/'+k,{});await start()}
- if(a==='remove')b.closest('.item').remove();
- if(a==='add')$('#items').insertAdjacentHTML('beforeend',actLine());
- if(a==='part')$('#parts').insertAdjacentHTML('beforeend',part())
- }catch(err){toast(err.message,true)}
+const money = (k, l, v) => input(k, l, v, "number");
+const select = (k, l, opts) =>
+  "<label>" +
+  esc(l) +
+  '<select name="' +
+  k +
+  '">' +
+  opts
+    .map(
+      (o) =>
+        '<option value="' +
+        esc(Array.isArray(o) ? o[0] : o) +
+        '">' +
+        esc(Array.isArray(o) ? o[1] : o) +
+        "</option>",
+    )
+    .join("") +
+  "</select></label>";
+const tick = (k, l, on = false) =>
+  '<label class="check"><input type="checkbox" name="' +
+  k +
+  '" ' +
+  (on ? "checked" : "") +
+  "> " +
+  esc(l) +
+  "</label>";
+const hidden = (k, v) =>
+  '<input type="hidden" name="' + k + '" value="' + esc(v) + '">';
+const form = (op, html, label) =>
+  '<form data-op="' +
+  op +
+  '" data-case="' +
+  esc(c?.id) +
+  '" data-rev="' +
+  esc(c?.rev) +
+  '">' +
+  html +
+  "<button>" +
+  esc(label) +
+  "</button></form>";
+const reason = (v = "") => input("reason", "Основание", v);
+const btn = (action, text, key = "", cls = "light") =>
+  '<button type="button" class="' +
+  cls +
+  '" data-action="' +
+  action +
+  '" data-key="' +
+  esc(key) +
+  '">' +
+  esc(text) +
+  "</button>";
+const is = (...a) => a.includes(me.role);
+const mine = () => is("adjuster") && me.login === c.owner;
+function signIn() {
+  me = null;
+  root.innerHTML =
+    '<div class="welcome"><div class="entry"><div class="intro">' +
+    brand +
+    '<h1>Урегулирование<br>убытков</h1><p>Дела, осмотры и выплаты по имущественному страхованию</p><svg class="art" viewBox="0 0 500 215" fill="none" stroke="#92d7b6" stroke-width="1.5"><path d="M-20 210 172 95 352 199M29 225l144-84 128 74M172 95v46M333 186V84l105-62 85 48M438 22v135l-101 59M267 150V70L375 6l63 16M267 70l66 14M350 184v-69l64-38v69zM227 126V42L152 0 77 44v109M152 0v106M77 44l75 45 75-47M104 137V88l25 15v20M438 157l84 45"/><path fill="#a0e3c3" d="M374 137v-22l16-10v22z"/></svg></div><div class="sign"><p>Учебная среда · А.17</p><h1>Вход в систему</h1>' +
+    form(
+      "login",
+      select(
+        "login",
+        "Учётная запись",
+        Object.entries(roles).map(([k, v]) => [k, v + " · " + k]),
+      ) + input("password", "Пароль", "", "password"),
+      "Войти",
+    ) +
+    "<small>Только синтетические данные. Договоры и банк работают в режиме MOCK.</small></div></div></div>";
+}
+async function start() {
+  me = await api("/me");
+  cid = sessionStorage.getItem("cid");
+  tab = "Обзор";
+  query = "";
+  await refresh();
+}
+let requestId = 0;
+async function refresh() {
+  const request = ++requestId;
+  const items = await api("/cases");
+  if (cid && items.length === 100 && !items.some((x) => x.id === cid)) {
+    try {
+      items.unshift(await api("/lookup/" + encodeURIComponent(cid)));
+    } catch (e) {
+      if (!me) return;
+    }
+  }
+  if (request !== requestId) return;
+  const target = items.some((x) => x.id === cid) ? cid : items.at(-1)?.id;
+  const record = target ? await api("/cases/" + target) : null;
+  if (request !== requestId || !me) return;
+  cases = items;
+  cid = target;
+  c = record;
+  if (cid) sessionStorage.setItem("cid", cid);
+  render();
+}
+function list() {
+  const visible = cases.filter((x) =>
+    [x.id, x.description, x.contact, x.property, x.status]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.toLowerCase()),
+  );
+  return (
+    visible
+      .map(
+        (x) =>
+          '<button class="queue ' +
+          (x.id === cid ? "chosen" : "") +
+          '" data-action="pick" data-key="' +
+          esc(x.id) +
+          '"><b>' +
+          esc(x.id) +
+          "</b><span>" +
+          esc(x.description) +
+          "</span><small>" +
+          esc(x.status) +
+          " · " +
+          esc(x.received) +
+          "</small></button>",
+      )
+      .join("") || "<p>Нет доступных дел</p>"
+  );
+}
+function render() {
+  const nav = is("intake")
+    ? ["Обзор", "Материалы", "Обращения"]
+    : is("expert")
+      ? ["Обзор", "Осмотр", "Материалы"]
+      : [
+          "Обзор",
+          "Материалы",
+          "Осмотр",
+          "Расчёт",
+          "Финансы",
+          "Обращения",
+          "Срезы",
+          "История",
+        ];
+  root.innerHTML =
+    '<div class="bar"><div class="top"><div class="row">' +
+    brand +
+    '<span class="tag">Учебный стенд · MOCK</span></div><div class="row"><div><b>' +
+    esc(roles[me.login]) +
+    "</b><br><small>" +
+    esc(me.login) +
+    " · " +
+    esc(me.dept) +
+    "</small></div>" +
+    btn("refresh", "Обновить") +
+    btn("logout", "Выйти") +
+    '</div></div></div><div class="page"></div>';
+  if (is("admin")) {
+    $(".page").innerHTML = box(
+      "Доступ сотрудников",
+      me.users
+        .filter((x) => x.login != "admin")
+        .map(
+          (x) =>
+            '<div class="toolbar line">' +
+            esc(x.login + " · " + roles[x.login]) +
+            btn(
+              "toggle",
+              x.active ? "Заблокировать" : "Восстановить",
+              x.login,
+            ) +
+            "</div>",
+        )
+        .join(""),
+    );
+    return;
+  }
+  const sidebar =
+    '<div class="panel"><div class="toolbar"><h2>Дела · ' +
+    cases.length +
+    "</h2>" +
+    (is("intake") ? btn("new", "+ Принять") : "") +
+    '</div><input id="search" aria-label="Поиск" placeholder="Поиск по делам" value="' +
+    esc(query) +
+    '"><small>Enter — искать по всем делам</small><div id="list">' +
+    list() +
+    "</div></div>";
+  let body = "<p>Нет назначенных дел. Обновите список после назначения.</p>";
+  if (tab === "new")
+    body = box(
+      "Регистрация обращения",
+      form(
+        "register",
+        grid(
+          input("contact", "Контакт", "new@example.invalid") +
+            input("description", "Описание повреждения") +
+            input("received", "Поступило", today(), "date") +
+            input("start", "Начало события", "", "date", false) +
+            input("end", "Конец интервала", "", "date", false) +
+            input(
+              "external",
+              "Ключ сообщения",
+              crypto.randomUUID?.() || String(Date.now()),
+            ),
+        ),
+        "Зарегистрировать",
+      ),
+    );
+  else if (c) {
+    const calc = c.calcs?.filter((x) => x.stage === c.stage).at(-1);
+    const paid = c.ledger
+      ?.filter((x) => x.kind === "Оплата" && x.component === "Возмещение")
+      .reduce((s, x) => s - x.amount, 0);
+    const metrics = c.calcs
+      ? '<div class="stats">' +
+        [
+          ["Признано · этап", calc?.gross],
+          [
+            "Согласовано · этап",
+            calc?.decision?.verdict === "approved" ? calc.total : null,
+          ],
+          ["Выплачено за всё время", paid],
+          [
+            "Резерв возмещения",
+            c.balances.find((x) => x.component === "Возмещение")?.value,
+          ],
+        ]
+          .map(
+            ([k, v]) =>
+              '<div class="metric"><small>' +
+              k +
+              "</small><b>" +
+              rub(v) +
+              "</b></div>",
+          )
+          .join("") +
+        "</div>"
+      : "";
+    body =
+      '<div class="toolbar"><h1>' +
+      esc(c.id) +
+      '</h1><div class="row"><small>Этап ' +
+      c.stage +
+      " · v" +
+      c.rev +
+      '</small><span class="badge">' +
+      esc(c.status) +
+      "</span></div></div>" +
+      metrics +
+      '<div class="tabs">' +
+      nav.map((v) => btn("tab", v, v, v === tab ? "active" : "")).join("") +
+      "</div>" +
+      {
+        Обзор: overview,
+        Материалы: files,
+        Осмотр: acts,
+        Расчёт: calculate,
+        Финансы: finance,
+        История: historyView,
+        Обращения: reviewPanel,
+        Срезы: reports,
+      }[tab]();
+  }
+  $(".page").innerHTML =
+    '<div class="layout">' +
+    sidebar +
+    '<div class="work">' +
+    body +
+    "</div></div>";
+  $("#search").onkeydown = async (e) => {
+    if (e.key !== "Enter") return;
+    const search = query;
+    try {
+      const items = await api("/cases?q=" + encodeURIComponent(search));
+      if (query === search && $("#list")) {
+        cases = items;
+        $("#list").innerHTML = list();
+      }
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+  $("#search").oninput = (e) => {
+    query = e.target.value;
+    $("#list").innerHTML = list();
+  };
+}
+function overview() {
+  let html = box(
+    "Карточка обращения",
+    info({
+      Повреждение: c.description,
+      Событие: c.event,
+      "Дата события": c.event_from
+        ? c.event_from + (c.event_to !== c.event_from ? " — " + c.event_to : "")
+        : "Требует уточнения",
+      "Дата приёма": c.received,
+      Заявитель: c.contact,
+      Урегулировщик: c.owner,
+      Эксперт: c.expert,
+      "Следующий шаг": {
+        Принято: "Уточнить договор",
+        Уточнение: "Повторить запрос",
+        Покрытие: "Назначить осмотр",
+        Осмотр: "Получить акт",
+        "Акт получен": "Рассчитать ущерб",
+        Согласование: "Решение руководителя",
+        Доработка: "Новая версия расчёта",
+        Утверждено: "Распределить сумму",
+        Оплата: "Проверить движения и закрытие",
+        Закрыто: "Архив и пересмотр",
+        Пересмотр: "Дополнительный осмотр",
+      }[c.status],
+    }),
+  );
+  if (!c.calcs) return html;
+  if (c.tasks.some((t) => !t.resolution))
+    html +=
+      '<div class="note">Требуется разбор. Откройте вкладку «Финансы».</div>';
+  if (c.sample != null)
+    html += box(
+      "Контрольный набор А.17",
+      info({
+        "Ущерб по примеру": rub(c.sample),
+        Франшиза: rub(c.deductible),
+        Объект: c.property,
+      }),
+    );
+  const p = c.policy;
+  if (p)
+    html += box(
+      "Снимок договора · MOCK",
+      info({
+        Номер: p.number,
+        Условия: p.version,
+        Период: p.start + " — " + p.end,
+        Риск: p.risk,
+        Объекты: p.objects.join(", "),
+        Лимит: rub(p.limit),
+        Франшиза: rub(p.deductible),
+        Выгодоприобретатель: p.beneficiary,
+        Основание: p.reason,
+        Автор: p.author,
+      }),
+    );
+  else if (mine())
+    html += box(
+      "Проверка покрытия · MOCK",
+      "<p>Учебные условия действуют в 2027 году. Для проверки сбоев укажите OFFLINE, UNKNOWN или INCOMPLETE.</p>" +
+        form(
+          "policy",
+          grid(
+            input("number", "Договор", "P-" + cid) +
+              (!c.event_from
+                ? input("date", "Уточнённая дата", "", "date")
+                : "") +
+              reason(),
+          ),
+          "Подтвердить покрытие",
+        ),
+    );
+  if (c.participants.length)
+    html += box(
+      "Участники",
+      table(
+        ["Участник", "Связь", "Основание", "С", "До"],
+        c.participants.map((x) => [
+          x.person,
+          x.role,
+          x.basis,
+          x.since,
+          x.until_date,
+        ]),
+      ),
+    );
+  if (mine() && c.status !== "Закрыто")
+    html +=
+      '<details class="box"><summary>Добавить участника</summary>' +
+      form(
+        "participant",
+        grid(
+          input("person", "Идентификатор") +
+            select("role", "Роль", [
+              "Страхователь",
+              "Собственник",
+              "Заявитель",
+              "Выгодоприобретатель",
+              "Получатель",
+              "Представитель",
+            ]) +
+            input("basis", "Основание") +
+            input("since", "С", today(), "date") +
+            input("until", "До", "", "date", false),
+        ),
+        "Добавить",
+      ) +
+      "</details>";
+  if (mine() && c.files.length && c.policy)
+    html +=
+      '<details class="box"><summary>Новое приложение к договору</summary>' +
+      form(
+        "amend",
+        grid(
+          select(
+            "file",
+            "Файл",
+            c.files.map((f) => [f.id, f.name]),
+          ) +
+            input("object", "Объект") +
+            input("impact", "Влияние на расчёт и резерв"),
+        ),
+        "Передать на проверку",
+      ) +
+      "</details>";
+  for (const a of c.amendments)
+    html += box(
+      "Проверка условий",
+      info({
+        Файл: a.file,
+        Объект: a.object,
+        Влияние: a.impact,
+        Решение: a.result,
+      }) +
+        (!a.result && is("manager")
+          ? form(
+              "amend_decision",
+              hidden("id", a.id) + grid(reason()),
+              "Завершить проверку",
+            )
+          : ""),
+    );
+  if (c.reviews.length)
+    html += box(
+      "Вопросы пересмотра",
+      table(
+        ["Этап", "Основание", "Проверяющий", "Файл"],
+        c.reviews.map((x) => [x.stage, x.question, x.reviewer, x.file]),
+      ),
+    );
+  if (
+    c.status !== "Закрыто" &&
+    mine() &&
+    current()?.decision?.verdict === "approved"
+  )
+    html += box(
+      "Закрытие дела",
+      form(
+        "close",
+        grid(input("reason", "Заключение для заявителя")),
+        "Проверить и закрыть",
+      ),
+    );
+  if (c.closings.length)
+    html += box(
+      "Заключения",
+      table(
+        ["Этап", "Итог", "Проведено", "Автор"],
+        c.closings.map((x) => [x.stage, x.conclusion, rub(x.paid), x.actor]),
+      ),
+    );
+  if (c.status === "Закрыто") {
+    if (mine() || is("manager"))
+      html += box(
+        "Итоговое уведомление",
+        form(
+          "letter",
+          grid(
+            input("address", "Адрес", c.contact) +
+              tick("confirm", "Заключение и адресат проверены"),
+          ),
+          "Сохранить в журнале",
+        ),
+      );
+    if (is("manager"))
+      html += box(
+        "Допуск пересмотра",
+        "<p>Сначала оператор принимает новые материалы. Выберите проверенный файл.</p>" +
+          form(
+            "reopen",
+            grid(
+              select(
+                "file",
+                "Доказательство",
+                c.files.map((f) => [f.id, f.name]),
+              ) +
+                reason() +
+                select("reviewer", "Независимый проверяющий", [
+                  "reviewer",
+                  "adjuster",
+                ]) +
+                input("representative", "Адрес представителя") +
+                input("expires", "Полномочия до", "", "date"),
+            ),
+            "Открыть новый этап",
+          ),
+      );
+  }
+  return html;
+}
+function files() {
+  return box(
+    "Материалы",
+    c.files
+      .map(
+        (f) =>
+          '<div class="line"><a href="/api/files/' +
+          f.id +
+          '">' +
+          esc(f.name) +
+          "</a> · " +
+          esc(f.actor) +
+          " · " +
+          date(f.at) +
+          "<br><small>" +
+          esc(f.sha) +
+          "</small></div>",
+      )
+      .join("") +
+      (is("intake") || ((is("expert") || mine()) && c.status !== "Закрыто")
+        ? form(
+            "upload",
+            '<p>TXT, PDF, PNG · до 30 файлов, до 80 МБ каждый</p><input type="file" name="files" multiple required>',
+            "Принять материалы",
+          )
+        : ""),
+  );
+}
+function acts() {
+  if (is("expert"))
+    return box(
+      "Новый акт · этап " + c.stage,
+      form(
+        "act",
+        grid(
+          input("visit", "Посещение", today(), "date") +
+            input("facts", "Наблюдения") +
+            input("statement", "Со слов заявителя") +
+            input("cause", "Вероятная причина"),
+        ) +
+          '<div id="items">' +
+          actLine("Потолок", 1, 180000) +
+          actLine("Встроенный шкаф", 1, 80000, true) +
+          actLine("Обогреватель", 1, 12000, true) +
+          "</div>" +
+          btn("add", "+ Позиция") +
+          " ",
+        "Передать акт",
+      ),
+    );
+  let html = "";
+  if (
+    (mine() || is("manager")) &&
+    c.policy &&
+    c.status !== "Закрыто" &&
+    current()?.decision?.verdict !== "approved"
+  )
+    html += box(
+      "Поручение эксперту",
+      form(
+        "assign",
+        grid(select("expert", "Исполнитель", ["expert", "guest"]) + reason()),
+        "Назначить осмотр",
+      ),
+    );
+  return (
+    html +
+    c.acts
+      .map((x) =>
+        box(
+          "Акт №" + x.id + " · " + x.expert,
+          info({
+            Посещение: x.body.visit,
+            Факты: x.body.facts,
+            "Со слов": x.body.statement,
+            Причина: x.body.cause,
+          }) +
+            table(
+              ["Позиция", "Объект", "Объём", "Цена"],
+              x.body.lines.map((l) => [
+                l.name,
+                l.object,
+                l.qty + " " + l.unit,
+                rub(l.price),
+              ]),
+            ),
+        ),
+      )
+      .join("")
+  );
+}
+function actLine(n = "", q = 1, p = 0, f = false) {
+  const opts = ["Помещение", "Имущество"];
+  return (
+    '<div class="line item">' +
+    grid(
+      input("name", "Позиция", n) +
+        select("object", "Объект", f ? opts.reverse() : opts) +
+        input("unit", "Единица", "шт") +
+        money("qty", "Количество", q) +
+        money("price", "Цена, ₽", p),
+    ) +
+    btn("remove", "Убрать") +
+    "</div>"
+  );
+}
+function current() {
+  return c.calcs.filter((x) => x.stage === c.stage).at(-1);
+}
+function calculate() {
+  let html =
+    c.stage > 1
+      ? '<div class="note">Дополнительный расчёт. Включайте только новый ущерб. Проверьте прежние акты во вкладке «Осмотр».</div>'
+      : "";
+  const a = c.acts.filter((x) => x.stage === c.stage).at(-1),
+    v = current();
+  if (v && !v.decision && is("manager") && c.status === "Согласование")
+    html += box(
+      "Решение руководителя",
+      form("approve", grid(reason()), "Утвердить расчёт") +
+        form(
+          "return",
+          grid(input("reason", "Замечание")),
+          "Вернуть на доработку",
+        ),
+    );
+  if (
+    mine() &&
+    a &&
+    !c.expert &&
+    c.status !== "Закрыто" &&
+    v?.decision?.verdict !== "approved"
+  )
+    html += box(
+      "Оценка по акту №" + a.id,
+      form(
+        "calculate",
+        hidden("act", a.id) +
+          a.body.lines
+            .map(
+              (l) =>
+                '<div class="line item"><b>' +
+                esc(l.name) +
+                " · " +
+                esc(l.qty) +
+                " " +
+                esc(l.unit) +
+                "</b>" +
+                grid(
+                  tick("included", "Включить", true) +
+                    money("price", "Цена, ₽", l.price / 100) +
+                    money("wear", "Износ от 0 до 1", 0) +
+                    reason(),
+                ) +
+                "</div>",
+            )
+            .join(""),
+        "Сохранить и направить",
+      ),
+    );
+  return (
+    html +
+      [...c.calcs]
+        .reverse()
+        .map((x) =>
+          box(
+            "Расчёт №" + x.id + " · этап " + x.stage,
+            info({
+              Автор: x.author,
+              Ущерб: rub(x.gross),
+              Франшиза: rub(x.fee),
+              Итог: rub(x.total),
+              Изменение: rub(x.delta),
+              Решение: x.decision
+                ? (x.decision.verdict === "approved"
+                    ? "Утверждено"
+                    : "Возврат") +
+                  " · " +
+                  x.decision.actor +
+                  " · " +
+                  x.decision.comment
+                : "Без решения",
+            }) +
+              table(
+                ["Позиция", "Цена", "Износ", "Признано", "Основание"],
+                x.body.map((l) => [
+                  l.name,
+                  rub(l.approved_price),
+                  l.wear,
+                  rub(l.amount),
+                  l.reason,
+                ]),
+              ),
+          ),
+        )
+        .join("") || "<p>Сначала получите акт осмотра</p>"
+  );
+}
+function part(n = "", s = 1) {
+  return (
+    '<div class="line item">' +
+    grid(
+      input("recipient", "Получатель", n) +
+        input("basis", "Основание права") +
+        money("share", "Доля от 0 до 1", s),
+    ) +
+    btn("remove", "Убрать") +
+    "</div>"
+  );
+}
+function finance() {
+  const open = c.status !== "Закрыто",
+    fin = is("finance") && open;
+  let html = box(
+    "Резервы",
+    info(
+      Object.fromEntries(
+        ["Возмещение", "Эксперт", "Юрист"].map((k) => [
+          k,
+          rub(c.balances.find((x) => x.component === k)?.value),
+        ]),
+      ),
+    ) +
+      (fin || (mine() && open)
+        ? "<details><summary>Пересмотреть оценку</summary>" +
+          form(
+            "reserve",
+            grid(
+              select("component", "Компонент", [
+                "Возмещение",
+                "Эксперт",
+                "Юрист",
+              ]) +
+                money("amount", "Новый остаток, ₽") +
+                reason(),
+            ),
+            "Сохранить оценку",
+          ) +
+          "</details>"
+        : ""),
+  );
+  if (fin)
+    html +=
+      '<details class="box"><summary>Перевод между компонентами</summary>' +
+      form(
+        "transfer",
+        grid(
+          select("source", "Источник", ["Возмещение", "Эксперт", "Юрист"]) +
+            select("target", "Назначение", ["Эксперт", "Юрист", "Возмещение"]) +
+            money("amount", "Сумма, ₽") +
+            reason(),
+        ),
+        "Перенести резерв",
+      ) +
+      "</details>";
+  for (const task of c.tasks.filter((t) => !t.resolution))
+    html += box(
+      task.title,
+      fin
+        ? form(
+            "resolve",
+            hidden("id", task.id) + grid(reason()),
+            "Завершить разбор",
+          )
+        : "Ожидает финансового специалиста",
+    );
+  const pending = c.orders.filter(
+    (o) => !["Заменено", "Отказ", "Проведено"].includes(o.state),
+  );
+  html += box(
+    "Распоряжения в работе",
+    info({
+      Количество: pending.length,
+      "Возмещение, включая ожидающие проверки": rub(
+        pending
+          .filter((o) => o.component === "Возмещение")
+          .reduce((s, o) => s + o.amount, 0),
+      ),
+    }),
+  );
+  if (current()?.decision?.verdict === "approved" && current().total) {
+    if (!c.allocations.length && fin)
+      html += box(
+        "Доли возмещения",
+        form(
+          "allocate",
+          '<div id="parts">' +
+            part(c.policy.beneficiary) +
+            "</div>" +
+            btn("part", "+ Получатель") +
+            grid(tick("confirm", "Подтверждаю остаток последней строке")),
+          "Распределить",
+        ),
+      );
+    for (const a of c.allocations) {
+      const left =
+        a.amount -
+        c.orders
+          .filter((o) => o.allocation === a.id && o.state !== "Заменено")
+          .reduce((s, o) => s + o.amount, 0);
+      html += box(
+        a.recipient + " · " + rub(a.amount),
+        info({ Доля: a.share, Основание: a.basis, Доступно: rub(left) }) +
+          (fin && left > 0
+            ? form(
+                "order",
+                hidden("allocation", a.id) +
+                  grid(
+                    money("amount", "К перечислению, ₽", left / 100) +
+                      input("account", "Учебный счёт", "TEST-" + a.id),
+                  ),
+                "Создать распоряжение",
+              )
+            : ""),
+      );
+    }
+  }
+  for (const o of [...c.orders].reverse()) {
+    let controls = "";
+    const key = hidden("id", o.id);
+    if (fin && o.stage === c.stage) {
+      if (o.state === "Проверка")
+        controls +=
+          o.creator === me.login
+            ? "<p>Нужен другой финансовый специалист для проверки</p>"
+            : form("verify", key, "Подтвердить реквизиты");
+      if (["Готово", "Отправлено"].includes(o.state))
+        controls += form(
+          "send",
+          key,
+          o.sent
+            ? "Повторить отправку с тем же ключом"
+            : "Отправить в банк · MOCK",
+        );
+      if (["Отказ", "Проверка", "Готово"].includes(o.state))
+        controls +=
+          "<details><summary>Заменить реквизиты</summary>" +
+          form(
+            "replace",
+            key + grid(input("account", "Новый счёт", "TEST-") + reason()),
+            "Выпустить замену",
+          ) +
+          "</details>";
+      if (["Отправлено", "Проведено"].includes(o.state))
+        controls +=
+          "<details " +
+          (o.paid ? "" : "open") +
+          "><summary>Ответ банка · MOCK</summary>" +
+          form(
+            "bank",
+            key +
+              grid(
+                input("reference", "ID подтверждения", "BANK-" + o.id) +
+                  input("version", "Версия", o.version) +
+                  money("amount", "Сумма, ₽", o.amount / 100) +
+                  input("currency", "Валюта", "RUB") +
+                  input(
+                    "effective",
+                    "Дата действия",
+                    o.paid || today(),
+                    "date",
+                  ) +
+                  select("result", "Результат", ["Проведено", "Отказ"]) +
+                  input("reason", "Причина отказа", "Счёт закрыт"),
+              ),
+            "Принять результат",
+          ) +
+          "</details>";
+    }
+    html += box(
+      "№" + o.id + " · " + o.state + " · " + rub(o.amount),
+      info({
+        Получатель: o.recipient,
+        Назначение: o.component,
+        Версия: o.version,
+        Заменяет: o.previous,
+        Автор: o.creator,
+        Проверил: o.verifier,
+        Основание: o.reason,
+        ...(fin ? { Счёт: o.account } : {}),
+      }) + controls,
+    );
+  }
+  if (fin)
+    html += box(
+      "Общий счёт эксперта",
+      form(
+        "bill",
+        grid(
+          input("ref", "Номер счёта") +
+            money("amount", "Сумма, ₽") +
+            select(
+              "other",
+              "Второе дело",
+              cases
+                .filter((x) => x.id !== cid && x.status !== "Закрыто")
+                .map((x) => x.id),
+            ),
+        ),
+        "Принять счёт",
+      ),
+    );
+  for (const b of c.bills)
+    html += box(
+      "Счёт " + b.ref + " · " + rub(b.amount),
+      info({
+        [b.cid]: rub(b.first),
+        [b.other]: rub(b.first ? b.amount - b.first : null),
+        Правило: b.rule,
+        Состояние: b.state || "Не распределён",
+      }) +
+        (is("manager") && b.cid === cid && !b.oid
+          ? form(
+              "split_bill",
+              hidden("id", b.id) +
+                grid(
+                  money("first", "На " + cid + ", ₽") +
+                    input("rule", "Правило распределения"),
+                ),
+              "Утвердить и распределить",
+            )
+          : ""),
+    );
+  return (
+    html +
+    box(
+      "Движения · RUB",
+      table(
+        ["Действие", "Компонент", "Изменение", "Остаток", "Основание", "Дата"],
+        c.ledger.map((x) => [
+          x.kind,
+          x.component,
+          rub(x.amount),
+          rub(x.after),
+          x.reason,
+          x.effective,
+        ]),
+      ),
+    )
+  );
+}
+function historyView() {
+  return (
+    (is("control", "manager", "adjuster")
+      ? '<p><a href="/api/archive/' + cid + '">Скачать архив с описью</a></p>'
+      : "") +
+    box(
+      "Журнал уведомлений",
+      table(
+        ["Адрес", "Текст", "UTC"],
+        c.letters.map((x) => [x.address, x.body, date(x.at)]),
+      ),
+    ) +
+    box(
+      "Сообщения банка · MOCK",
+      table(
+        ["ID", "Результат", "UTC"],
+        c.messages.map((x) => [x.reference, x.result, date(x.at)]),
+      ),
+    ) +
+    box(
+      "История операций",
+      table(
+        ["UTC", "Автор", "Операция", "Итог", "Детали"],
+        c.audit.map((x) => [date(x.at), x.actor, x.action, x.result, x.detail]),
+      ),
+    )
+  );
+}
+root.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-action]");
+  if (!b) return;
+  const { action: a, key: k } = b.dataset;
+  try {
+    if (a === "pick") {
+      query = "";
+      cid = k;
+      tab = "Обзор";
+      await refresh();
+    }
+    if (a === "tab" || a === "new") {
+      tab = k || "new";
+      render();
+    }
+    if (a === "logout") {
+      await api("/logout", {});
+      signIn();
+    }
+    if (a === "refresh") await refresh();
+    if (a === "toggle") {
+      await api("/users/" + k, {});
+      await start();
+    }
+    if (a === "remove") b.closest(".item").remove();
+    if (a === "add") $("#items").insertAdjacentHTML("beforeend", actLine());
+    if (a === "part") $("#parts").insertAdjacentHTML("beforeend", part());
+  } catch (err) {
+    toast(err.message, true);
+  }
 });
-root.addEventListener('submit',async e=>{
- e.preventDefault();const f=e.target,op=f.dataset.op,fd=new FormData(f),data=Object.fromEntries(fd);
- const button=f.querySelector('button:not([type=button])');button.disabled=true;
- try{
-  if(op==='login'){await api('/login',data);await start();return}
-  if(op==='register'){cid=(await api('/cases',data)).id;tab='Обзор'}
-  else if(op==='upload'){const out=await api('/upload/'+cid,fd);toast(out.map(x=>x.name+' · '+x.result).join(', '))}
-  else{
-   if(data.id)data.id=+data.id;
-   if(data.act)data.act=+data.act;if(data.calc){data.calc=+data.calc;data.position=+data.position}
-   if(data.confirm)data.confirm=true;
-   if(['act','calculate','allocate'].includes(op)){
-    data[op==='allocate'?'parts':'lines']=[...f.querySelectorAll('.item')].map(line=>Object.fromEntries([...line.querySelectorAll('[name]')].map(x=>[x.name,x.type==='checkbox'?x.checked:x.value])))
-   }
-   const result=await api('/cases/'+cid+'/'+op,{...data,rev:c.rev});
-   toast(result.note||'Сохранено',result.conflict);
+root.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target,
+    op = f.dataset.op,
+    fd = new FormData(f),
+    data = Object.fromEntries(fd);
+  const button = f.querySelector("button:not([type=button])");
+  button.disabled = true;
+  try {
+    if (op === "login") {
+      await api("/login", data);
+      await start();
+      return;
+    }
+    if (op === "register") {
+      cid = (await api("/cases", data)).id;
+      tab = "Обзор";
+    } else if (op === "upload") {
+      const out = await api("/upload/" + f.dataset.case, fd);
+      toast(out.map((x) => x.name + " · " + x.result).join(", "));
+    } else {
+      if (data.id) data.id = +data.id;
+      if (data.act) data.act = +data.act;
+      if (data.calc) {
+        data.calc = +data.calc;
+        data.position = +data.position;
+      }
+      if (data.confirm) data.confirm = true;
+      if (["act", "calculate", "allocate"].includes(op)) {
+        data[op === "allocate" ? "parts" : "lines"] = [
+          ...f.querySelectorAll(".item"),
+        ].map((line) =>
+          Object.fromEntries(
+            [...line.querySelectorAll("[name]")].map((x) => [
+              x.name,
+              x.type === "checkbox" ? x.checked : x.value,
+            ]),
+          ),
+        );
+      }
+      const result = await api("/cases/" + f.dataset.case + "/" + op, {
+        ...data,
+        rev: Number(f.dataset.rev),
+      });
+      toast(result.note || "Сохранено", result.conflict);
+    }
+    await refresh();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    button.disabled = false;
   }
-  await refresh()
- }catch(err){toast(err.message,true)}finally{button.disabled=false}
 });
-start().catch(e=>{if(me)toast(e.message,true)});
-function reviewPanel(){
- let html='';
- if(is('intake')&&c.targets.length)html+=box('Несогласие с решением',form('dispute',grid(select('calc','Утверждённый расчёт',c.targets.map(x=>[x.id,'№'+x.id+' · этап '+x.stage]))+money('position','№ позиции',1)+input('question','Предмет несогласия')),'Принять обращение'));
- if(!c.disputes)return html;
- for(const d of c.disputes){
-  let body=info({'Расчёт':d.calc,'Позиция':d.position,'Вопрос':d.question,'Вывод':d.finding,'Проверяющий':d.reviewer,'Файл':d.evidence,'Итог':d.ruling,'Ответ':d.response});
-  if(mine()&&!d.finding)body+=form('finding',hidden('id',d.id)+grid(select('file','Доказательство',c.files.map(f=>[f.id,f.name]))+input('finding','Независимый вывод')),'Передать вывод');
-  if(is('manager')&&d.finding&&!d.ruling)body+=form('rule',hidden('id',d.id)+grid(input('ruling','Итог для заявителя')),'Утвердить вывод');
-  html+=box('Обращение №'+d.id,body)
- }
- if(c.reviews.length&&is('manager')&&!c.revocations.some(x=>x.stage===c.stage))html+=box('Полномочия представителя',form('revoke',grid(reason()),'Отозвать полномочия'));
- if((is('manager')||mine())&&c.disputes.some(x=>!x.response))html+=box('Ответ на обращения',form('reply',grid(select('to','Адресат',['Заявитель','Представитель'])+reason()+tick('confirm','Решения и получатель проверены')),'Направить в журнал'));
- return html||'<p>Нет обращений</p>'
+start().catch((e) => {
+  if (me) toast(e.message, true);
+});
+function reviewPanel() {
+  let html = "";
+  if (is("intake") && c.targets.length)
+    html += box(
+      "Несогласие с решением",
+      form(
+        "dispute",
+        grid(
+          select(
+            "calc",
+            "Утверждённый расчёт",
+            c.targets.map((x) => [x.id, "№" + x.id + " · этап " + x.stage]),
+          ) +
+            money("position", "№ позиции", 1) +
+            input("question", "Предмет несогласия"),
+        ),
+        "Принять обращение",
+      ),
+    );
+  if (!c.disputes) return html;
+  for (const d of c.disputes) {
+    let body = info({
+      Расчёт: d.calc,
+      Позиция: d.position,
+      Вопрос: d.question,
+      Вывод: d.finding,
+      Проверяющий: d.reviewer,
+      Файл: d.evidence,
+      Итог: d.ruling,
+      Ответ: d.response,
+    });
+    if (mine() && !d.finding)
+      body += form(
+        "finding",
+        hidden("id", d.id) +
+          grid(
+            select(
+              "file",
+              "Доказательство",
+              c.files.map((f) => [f.id, f.name]),
+            ) + input("finding", "Независимый вывод"),
+          ),
+        "Передать вывод",
+      );
+    if (is("manager") && d.finding && !d.ruling)
+      body += form(
+        "rule",
+        hidden("id", d.id) + grid(input("ruling", "Итог для заявителя")),
+        "Утвердить вывод",
+      );
+    html += box("Обращение №" + d.id, body);
+  }
+  if (
+    c.reviews.length &&
+    is("manager") &&
+    !c.revocations.some((x) => x.stage === c.stage)
+  )
+    html += box(
+      "Полномочия представителя",
+      form("revoke", grid(reason()), "Отозвать полномочия"),
+    );
+  if ((is("manager") || mine()) && c.disputes.some((x) => !x.response))
+    html += box(
+      "Ответ на обращения",
+      form(
+        "reply",
+        grid(
+          select("to", "Адресат", ["Заявитель", "Представитель"]) +
+            reason() +
+            tick("confirm", "Решения и получатель проверены"),
+        ),
+        "Направить в журнал",
+      ),
+    );
+  return html || "<p>Нет обращений</p>";
 }
-function reports(){
- let html='';
- if(is('lawyer'))html+=box('Новое взыскание',form('recovery',grid(select('id','Оплата',c.orders.filter(x=>x.state==='Проведено').map(x=>[x.id,'№'+x.id+' · '+rub(x.amount)]))+money('amount','Сумма, ₽')+input('debtor','Ответственное лицо')+input('basis','Основание')),'Создать требование'));
- html+=box('Взыскания',table(['№','Должник','Основание','Требование','Остаток'],c.recoveries.map(x=>[x.id,x.debtor,x.basis,rub(x.amount),rub(x.amount-c.receipts.filter(r=>r.recovery===x.id).reduce((s,r)=>s+r.amount,0))])));
- if(is('finance'))html+=box('Поступление',form('receipt',grid(input('ref','Документ')+money('amount','Сумма, ₽')+input('effective','Дата действия',today(),'date')),'Принять поступление'));
- for(const x of c.receipts)html+=box(x.ref+' · '+rub(x.amount),info({'Действует':x.effective,'Получено':date(x.registered),'Требование':x.recovery})+(!x.recovery&&is('finance')?form('apply_receipt',hidden('id',x.id)+grid(select('recovery','Требование',c.recoveries.map(r=>[r.id,'№'+r.id+' · '+r.debtor]))),'Распределить поступление'):''));
- if(is('finance','manager','control'))html+=box('Финансовый срез',form('report',grid(input('cutoff','На дату',today(),'date')+select('mode','Режим',['Известно тогда','Пересчитано'])),'Сформировать отчёт'));
- for(const r of [...c.reports].reverse())html+=box('№'+r.id+' · '+r.mode+' · '+r.cutoff,'<p>'+date(r.created)+' UTC · '+r.body.formula+' · v'+r.body.rev+'</p>'+info(Object.fromEntries(Object.entries(r.body.totals).map(([k,v])=>[k,rub(v)])))+table(['Источник','Действие','Регистрация','Сумма','Документ'],r.body.details.map(([k,a,b,x,v])=>[k,a,b,rub(x),v]))+'<p>'+esc(r.body.late.join(' • '))+'</p>');
- return html
+function reports() {
+  let html = "";
+  if (is("lawyer"))
+    html += box(
+      "Новое взыскание",
+      form(
+        "recovery",
+        grid(
+          select(
+            "id",
+            "Оплата",
+            c.orders
+              .filter((x) => x.state === "Проведено")
+              .map((x) => [x.id, "№" + x.id + " · " + rub(x.amount)]),
+          ) +
+            money("amount", "Сумма, ₽") +
+            input("debtor", "Ответственное лицо") +
+            input("basis", "Основание"),
+        ),
+        "Создать требование",
+      ),
+    );
+  html += box(
+    "Взыскания",
+    table(
+      ["№", "Должник", "Основание", "Требование", "Остаток"],
+      c.recoveries.map((x) => [
+        x.id,
+        x.debtor,
+        x.basis,
+        rub(x.amount),
+        rub(
+          x.amount -
+            c.receipts
+              .filter((r) => r.recovery === x.id)
+              .reduce((s, r) => s + r.amount, 0),
+        ),
+      ]),
+    ),
+  );
+  if (is("finance"))
+    html += box(
+      "Поступление",
+      form(
+        "receipt",
+        grid(
+          input("ref", "Документ") +
+            money("amount", "Сумма, ₽") +
+            input("effective", "Дата действия", today(), "date"),
+        ),
+        "Принять поступление",
+      ),
+    );
+  for (const x of c.receipts)
+    html += box(
+      x.ref + " · " + rub(x.amount),
+      info({
+        Действует: x.effective,
+        Получено: date(x.registered),
+        Требование: x.recovery,
+      }) +
+        (!x.recovery && is("finance")
+          ? form(
+              "apply_receipt",
+              hidden("id", x.id) +
+                grid(
+                  select(
+                    "recovery",
+                    "Требование",
+                    c.recoveries.map((r) => [
+                      r.id,
+                      "№" + r.id + " · " + r.debtor,
+                    ]),
+                  ),
+                ),
+              "Распределить поступление",
+            )
+          : ""),
+    );
+  if (is("finance", "manager", "control"))
+    html += box(
+      "Финансовый срез",
+      form(
+        "report",
+        grid(
+          input("cutoff", "На дату", today(), "date") +
+            select("mode", "Режим", ["Известно тогда", "Пересчитано"]),
+        ),
+        "Сформировать отчёт",
+      ),
+    );
+  for (const r of [...c.reports].reverse())
+    html += box(
+      "№" + r.id + " · " + r.mode + " · " + r.cutoff,
+      "<p>" +
+        date(r.created) +
+        " UTC · " +
+        r.body.formula +
+        " · v" +
+        r.body.rev +
+        "</p>" +
+        info(
+          Object.fromEntries(
+            Object.entries(r.body.totals).map(([k, v]) => [k, rub(v)]),
+          ),
+        ) +
+        table(
+          ["Источник", "Действие", "Регистрация", "Сумма", "Документ"],
+          r.body.details.map(([k, a, b, x, v]) => [k, a, b, rub(x), v]),
+        ) +
+        "<p>" +
+        esc(r.body.late.join(" • ")) +
+        "</p>",
+    );
+  return html;
 }
