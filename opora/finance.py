@@ -161,7 +161,16 @@ def bank(db,u,c,p):
         db.execute('INSERT INTO messages(reference,oid,payload,result,at) VALUES(?,?,?,?,?)',(None if prev else ref,o['id'],body,result+' · '+ref,now()))
         return dispute(db,c,o['id'],result)
     if state=='Проведено':
-        movement(db,u,c,o['component'],'Оплата',-amount,ref,o['op'],effective)
+        bill=row(db,'SELECT * FROM bills WHERE oid=?',o['id'])
+        parts=[(c,amount)]
+        if bill:
+            other=getcase(db,u,bill['other'])
+            parts=[(c,bill['first']),(other,amount-bill['first'])]
+        for target,part in parts:
+            movement(db,u,target,o['component'],'Оплата',-part,ref,o['op'],effective)
+            if target['id']!=c['id']:
+                change(db,target,rev=target['rev']+1)
+                audit(db,u['login'],target['id'],'Оплата счёта',ref)
     db.execute('INSERT INTO messages(reference,oid,payload,result,at) VALUES(?,?,?,?,?)',(ref,o['id'],body,state,now()))
     db.execute('UPDATE orders SET state=?,paid=? WHERE id=?',(state,effective if state=='Проведено' else None,o['id']))
     return dict(note=f"MOCK · №{o['id']} · {state} {reason}")
@@ -170,6 +179,7 @@ def bank(db,u,c,p):
 def close(db,u,c,p):
     calc=approved(db,c)
     cid=c['id']
+    check(not row(db,"SELECT 1 FROM bills b LEFT JOIN orders o ON o.id=b.oid WHERE (b.cid=? OR b.other=?) AND (o.id IS NULL OR state!='Проведено')",cid,cid),'Не распределён или не оплачен общий счёт эксперта')
     check(not c['expert'] and not row(db,'SELECT 1 FROM tasks WHERE cid=? AND resolution IS NULL',cid),'Остались открытые задачи')
     check(not row(db,"SELECT 1 FROM orders WHERE cid=? AND state NOT IN ('Проведено','Заменено')",cid),'Не все распоряжения исполнены')
     check(not row(db,'SELECT 1 FROM balances WHERE cid=? AND value>0',cid),'Остался резерв')
@@ -182,7 +192,8 @@ def close(db,u,c,p):
 def financial(db,u,c,out):
     if u['role'] in ('expert','intake'):return
     cid=c['id']
-    for table in ('balances','ledger','orders','closings'):
+    out['bills']=rows(db,'SELECT b.*,o.state FROM bills b LEFT JOIN orders o ON o.id=b.oid WHERE b.cid=? OR b.other=?',cid,cid)
+    for table in ('balances','ledger','orders','closings','reviews','letters'):
         out[table]=rows(db,f'SELECT * FROM {table} WHERE cid=? ORDER BY rowid',cid)
     out['allocations']=rows(db,'SELECT * FROM allocations WHERE calc IN (SELECT id FROM calculations WHERE cid=? AND stage=?)',cid,c['stage'])
     out['messages']=rows(db,'SELECT * FROM messages WHERE oid IN (SELECT id FROM orders WHERE cid=?)',cid)
@@ -191,3 +202,60 @@ def financial(db,u,c,out):
             del o['account']
             del o['op']
     elif out['orders']:audit(db,u['login'],cid,'Просмотр учебных реквизитов')
+
+@action('bill','finance')
+def bill(db,u,c,p):
+    other=getcase(db,u,field(p,'other'))
+    check(other['id']!=c['id'] and other['status']!='Закрыто','Нужно другое открытое дело')
+    ref=field(p,'ref')
+    check(not row(db,'SELECT 1 FROM bills WHERE ref=?',ref),'Счёт уже принят')
+    amt=cents(p.get('amount'))
+    check(amt>0,'Нужна положительная сумма')
+    db.execute('INSERT INTO bills(ref,cid,other,amount,actor,created) VALUES(?,?,?,?,?,?)',(ref,c['id'],other['id'],amt,u['login'],now()))
+    change(db,other,rev=other['rev']+1)
+    audit(db,u['login'],other['id'],'Получен общий счёт',ref)
+    return dict(note=ref)
+
+@action('split_bill','manager')
+def split_bill(db,u,c,p):
+    check(type(p.get('id'))==int,'Нужен номер счёта')
+    b=row(db,'SELECT * FROM bills WHERE cid=? AND id=? AND oid IS NULL',c['id'],p['id'])
+    check(b,'Нет счёта для распределения')
+    first=cents(p.get('first'))
+    check(0<first<b['amount'],'Укажите долю первого дела в рублях')
+    other=getcase(db,u,b['other'])
+    check(other['status']!='Закрыто','Связанное дело закрыто')
+    rule=field(p,'rule')
+    for target,part in ((c,first),(other,b['amount']-first)):
+        movement(db,u,target,'Эксперт','Счёт',part,b['ref']+' · '+rule)
+    out=issue(db,u,c,b['amount'],'Эксперт','TEST-EXPERT',None,'Эксперт',reason=b['ref'])
+    db.execute('UPDATE bills SET first=?,rule=?,approver=?,oid=? WHERE id=?',(first,rule,u['login'],out['id'],b['id']))
+    change(db,other,rev=other['rev']+1)
+    audit(db,u['login'],other['id'],'Распределён счёт',rule)
+    return out
+
+@action('reopen','manager',closed=True)
+def reopen(db,u,c,p):
+    check(c['status']=='Закрыто','Дело уже открыто')
+    reviewer=field(p,'reviewer')
+    check(row(db,"SELECT 1 FROM users WHERE role='adjuster' AND login=? AND active AND dept=?",reviewer,c['dept']) and reviewer!=approved(db,c)['author'],'Назначьте независимого проверяющего')
+    f=row(db,'''SELECT f.* FROM files f JOIN closings x ON x.stage=f.stage AND x.cid=f.cid
+             WHERE f.cid=? AND f.id=? AND f.stage=? AND f.actor IN (SELECT login FROM users WHERE role='intake') AND f.at>=x.at''',c['id'],field(p,'file'),c['stage'])
+    check(f,'Выберите новое доказательство, принятое оператором после закрытия')
+    rep=field(p,'representative')
+    expires=day(p.get('expires'))
+    check(expires>=now()[:10],'Полномочия истекли')
+    db.execute('INSERT INTO reviews(cid,stage,actor,at,question,reviewer,file,representative,expires) VALUES(?,?,?,?,?,?,?,?,?)',(c['id'],c['stage']+1,u['login'],now(),field(p,'reason'),reviewer,f['id'],rep,expires))
+    change(db,c,stage=c['stage']+1,status='Пересмотр',owner=reviewer)
+    return dict(note=field(p,'reason'))
+
+@action('letter','adjuster','manager',closed=True)
+def letter(db,u,c,p):
+    conclusion=row(db,'SELECT * FROM closings WHERE cid=? AND stage=?',c['id'],c['stage'])
+    check(conclusion and p.get('confirm') is True,'Проверьте текст заключения и адресата')
+    address=field(p,'address')
+    check(address==c['contact'] and address.endswith('@example.invalid'),'Только контакт дела на example.invalid')
+    paid=row(db,"SELECT coalesce(sum(amount),0) FROM orders WHERE cid=? AND state='Проведено' AND component=?",c['id'],MAIN)[0]
+    body=f"{conclusion['conclusion']} · Выплачено всего {paid//100}.{paid%100:02d} ₽"
+    db.execute('INSERT INTO letters(cid,stage,actor,at,address,body,kind) VALUES(?,?,?,?,?,?,?)',(c['id'],c['stage'],u['login'],now(),address,body,'Итог'))
+    return dict(note='Журнал доставки · '+address)

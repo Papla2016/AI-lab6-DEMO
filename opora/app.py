@@ -94,6 +94,8 @@ def command(cid:str,op:str,p:dict,r:Request):
             check(op in actions,'Неизвестная операция',404)
             fn,roles,closed=actions[op]
             allow(u,*roles)
+            if u['role']=='adjuster':
+                check(c['owner']==actor,'Дело назначено другому урегулировщику',403)
             check(closed or c['status']!='Закрыто','Нужен пересмотр дела')
             check(c['rev']==p.get('rev'),'Дело изменилось. Обновите карточку',409)
             result=fn(db,u,c,p) or {}

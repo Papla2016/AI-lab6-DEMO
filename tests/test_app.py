@@ -59,7 +59,7 @@ class Workflow(unittest.TestCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM cases').fetchone()[0],5)
 
     def act(self,amount=260000):
-        self.login('adjuster')
+        self.login(getattr(self,'owner','adjuster'))
         if not self.detail()['policy']:
             self.do('policy',number='P-'+self.cid,reason='Залив подтверждён',date='2027-03-14')
         self.do('assign',expert='expert',reason='Осмотр')
@@ -70,7 +70,7 @@ class Workflow(unittest.TestCase):
             ('Потолок','Помещение',amount-1000),('Шкаф','Имущество',1000),('Обогреватель','Имущество',500)]]
         self.do('act',lines=lines,facts='Следы',statement='Залив',cause='Вода',visit='2027-03-16')
         self.assertEqual(self.client.get('/api/cases/'+self.cid).status_code,403)
-        self.login('adjuster')
+        self.login(getattr(self,'owner','adjuster'))
         self.lines=[dict(included=i<2,price=v['price'],reason='покрыт' if i<2 else 'исключение') for i,v in enumerate(lines)]
         self.act_id=self.detail()['acts'][-1]['id']
 
@@ -87,7 +87,7 @@ class Workflow(unittest.TestCase):
         data.update(description='Другое')
         self.assertEqual(submit().status_code,409)
         self.assertIsNone(self.detail()['event_from'])
-        self.login('adjuster')
+        self.login(getattr(self,'owner','adjuster'))
         self.do('policy',number='OFFLINE')
         self.assertIsNone(self.detail()['policy'])
         self.act()
@@ -99,7 +99,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.calc()['total'],23500000)
         self.login('manager')
         self.do('return',reason='Уточнить отделку')
-        self.login('adjuster')
+        self.login(getattr(self,'owner','adjuster'))
         self.lines[0]['price']+=10000
         self.assertEqual(self.calc()['total'],24500000)
         a,b=self.detail()['calcs']
@@ -153,7 +153,7 @@ class Workflow(unittest.TestCase):
         self.send(y)
         self.pay(y,175000)
         self.assertEqual(len(self.detail()['ledger']),3)
-        self.login('adjuster')
+        self.login(getattr(self,'owner','adjuster'))
         self.do('close',reason='Завершено')
         self.assertEqual(self.detail()['closings'][0]['paid'],24500000)
         self.do('reserve',422,component='Юрист',amount=100,reason='Правка')
@@ -205,3 +205,38 @@ class Workflow(unittest.TestCase):
         self.send(z)
         self.assertTrue(self.pay(z,122500,version='2',currency='USD')['conflict'])
         self.assertEqual(self.detail()['balances'][0]['value'],24500000)
+
+    def test_bill_reopen(self):
+        self.cid='CL17003'
+        self.approved(80000)
+        oid=self.issue(80000)
+        self.send(oid)
+        self.pay(oid,80000)
+        self.do('bill',other='CL17002',amount='12000',ref='INV1')
+        self.login('adjuster')
+        self.do('close',422,reason='Рано')
+        self.login('manager')
+        oid=self.do('split_bill',id=1,first=7000,rule='По часам')['id']
+        self.send(oid)
+        self.pay(oid,12000)
+        self.assertEqual(self.detail()['ledger'][-1]['amount'],-700000)
+        self.cid='CL17002'
+        self.assertEqual(self.detail()['ledger'][-1]['amount'],-500000)
+        self.cid='CL17003'
+        self.login('adjuster')
+        self.do('close',reason='Выполнено')
+        self.do('letter',address='client3@example.invalid',confirm=True)
+        self.login('intake')
+        self.client.post('/api/upload/'+self.cid,files={'files':('скрытое.txt',b'evidence')})
+        self.login('manager')
+        params=dict(reason='Скрытый ущерб',file='1',representative='А',expires='2035-01-01')
+        self.do('reopen',422,reviewer='adjuster',**params)
+        self.do('reopen',reviewer='reviewer',**params)
+        self.owner='reviewer'
+        self.approved(9000)
+        self.assertEqual(self.detail()['calcs'][-1]['total'],900000)
+        self.assertEqual(len(self.detail()['orders']),2)
+        oid=self.issue(9000)
+        self.send(oid)
+        self.pay(oid,9000)
+        self.assertEqual(self.detail()['balances'][0]['value'],0)

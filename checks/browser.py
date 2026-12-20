@@ -1,0 +1,102 @@
+"""Run against an isolated, fresh OPORA_HOME only."""
+import os
+from playwright.sync_api import sync_playwright,expect
+
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'),args=['--no-sandbox'])
+    page=browser.new_page(viewport=dict(width=1360,height=900))
+    page.set_default_timeout(4000)
+    page.on('pageerror',lambda e: print('JS',e))
+    page.goto(os.getenv('OPORA_URL','http://127.0.0.1:8017'))
+    def button(text):
+        page.get_by_role('button',name=text,exact=True).click()
+    def login(name):
+        if page.locator('.bar').count():button('Выйти')
+        page.select_option('select[name=login]',name)
+        page.fill('input[name=password]',os.getenv('OPORA_PASSWORD','demo17'))
+        button('Войти')
+        page.wait_for_selector('.bar')
+    def send(op,index=0,status=200,**fields):
+        form=page.locator(f'form[data-op="{op}"]').nth(index)
+        for k,v in fields.items():
+            f=form.locator(f'[name={k}]').first
+            if f.evaluate('(el)=>el.tagName')=='SELECT':f.select_option(v)
+            elif v is True:f.check()
+            else:f.fill(str(v))
+        with page.expect_response(lambda r:r.request.method=='POST') as event:
+            form.locator('button:not([type=button])').click()
+        res=event.value
+        assert res.status==status,(op,res.text())
+        if status==200:
+            page.wait_for_function("() => !document.querySelector('button:disabled')")
+            page.wait_for_load_state('networkidle')
+        print(op,res.status)
+        return res.json()
+    login('adjuster')
+    send('policy',reason='Проверено')
+    button('Осмотр')
+    send('assign',reason='Залив')
+    login('expert')
+    button('Осмотр')
+    send('act',facts='Вода',statement='Протечка',cause='Стояк')
+    def calc(price):
+        login('adjuster')
+        button('Расчёт')
+        page.locator('[name=included]').last.uncheck()
+        for i,v in enumerate(['Покрыто','По приложению','Исключено']):
+            page.locator('.item input[name=reason]').nth(i).fill(v)
+        return send('calculate',price=price)
+    assert calc(170000)['total']==23500000
+    login('manager')
+    button('Расчёт')
+    send('return',reason='Проверить цену')
+    assert calc(180000)['total']==24500000
+    login('manager')
+    button('Расчёт')
+    send('approve',reason='Подтверждаю')
+    def fin(login_name='finance'):
+        login(login_name)
+        button('Финансы')
+    fin()
+    page.fill('[name=share]','0.5')
+    button('+ Получатель')
+    page.locator('[name=share]').last.fill('0.5')
+    page.locator('[name=recipient]').last.fill('Мастерская')
+    page.locator('[name=basis]').last.fill('Договор')
+    send('allocate',basis='Собственник')
+    send('order')
+    send('order')
+    fin('checker')
+    send('verify')
+    send('verify')
+    fin()
+    send('send')
+    send('send',index=1)
+    send('bank',index=1)
+    send('bank',result='Отказ')
+    page.get_by_text('Заменить реквизиты').click()
+    send('replace',account='TEST-3',reason='Смена')
+    fin('checker')
+    send('verify')
+    fin()
+    send('send')
+    send('bank')
+    page.locator('summary').filter(has_text='Ответ банка').last.click()
+    assert send('bank',index=1)['duplicate']
+    send('bill',ref='INV-A',amount='12000',other='CL17002')
+    login('adjuster')
+    send('close',status=422,reason='Рано')
+    login('manager')
+    button('Финансы')
+    send('split_bill',first='7000',rule='Часы')
+    fin()
+    send('verify')
+    send('send')
+    send('bank')
+    login('adjuster')
+    send('close',reason='Итог по акту')
+    send('letter',confirm=True)
+    button('История')
+    expect(page.get_by_text('Итог по акту · Выплачено всего 245000.00 ₽')).to_be_visible()
+    print('КЛ37 OK')
+    browser.close()

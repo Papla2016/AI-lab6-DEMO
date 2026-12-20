@@ -12,7 +12,7 @@ USERS.update(checker='finance',reviewer='adjuster',guest='expert',north='manager
 SAMPLES=[('Квартира',260000,15000),('Дом',180000,10000),('Склад',80000,0),('Нежилое помещение',420000,25000)]
 
 def now():
-    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 def check(ok,msg='Действие недоступно для вашей роли',code=422):
     if not ok: raise HTTPException(code,msg)
