@@ -240,3 +240,52 @@ class Workflow(unittest.TestCase):
         self.send(oid)
         self.pay(oid,9000)
         self.assertEqual(self.detail()['balances'][0]['value'],0)
+
+    def test_receipt_report(self):
+        self.approved()
+        x=self.issue(70000)
+        self.send(x)
+        self.pay(x,70000,effective='2020-05-01')
+        self.login('lawyer')
+        self.do('recovery',id=x,debtor='Тест',basis='Акт',amount=50000)
+        self.do('recovery',422,id=x,debtor='Тест',basis='Повтор',amount=50000)
+        self.login('finance')
+        self.do('receipt',ref='R-1',amount=9000,effective='2020-05-07')
+        self.do('apply_receipt',id=1,recovery='1')
+        old,new=[self.do('report',cutoff='2020-06-01',mode=m) for m in ['Известно тогда','Пересчитано']]
+        self.assertEqual(old['totals']['Поступило'],0)
+        self.assertEqual(new['totals']['Распределено'],900000)
+        self.assertEqual(new['totals']['Оплачено'],7000000)
+        self.assertTrue(new['late'])
+        self.assertEqual(self.detail()['reports'][0]['body'],old)
+
+    def test_snapshot(self):
+        import io,zipfile,json
+        from opora.archive import backup,restore
+        self.login('intake')
+        self.client.post('/api/upload/'+self.cid,files={'files':('act.txt',b'evidence')})
+        self.approved()
+        x=self.issue(70000)
+        self.send(x)
+        self.pay(x,70000)
+        y=self.issue(50000)
+        self.send(y)
+        self.login('control')
+        archive=self.client.get('/api/archive/'+self.cid)
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as z:
+            m=json.loads(z.read('manifest.json'))
+            self.assertNotIn('account',m['orders'][0])
+            self.assertEqual(z.read('files/'+m['files'][0]['sha']),b'evidence')
+        with tempfile.TemporaryDirectory() as d:
+            src,dst=Path(d)/'snapshot',Path(d)/'restored'
+            backup(self.home,src)
+            self.assertEqual(restore(src,dst)['pending'],[y])
+            with TestClient(create(dst)) as app:
+                app.cookies.update(self.client.cookies)
+                self.assertEqual(app.get('/api/me').status_code,401)
+                app.post('/api/login',json=dict(login='manager',password='demo17'))
+                copy=app.get('/api/cases/'+self.cid).json()
+                for key in ['ledger','calcs','orders','files','balances']:
+                    self.assertEqual(copy[key],m[key])
+            (src/'files'/m['files'][0]['sha']).write_bytes(b'changed')
+            with self.assertRaises(ValueError):restore(src,Path(d)/'bad')

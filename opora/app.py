@@ -21,6 +21,9 @@ from fastapi import APIRouter
 api=APIRouter(prefix='/api')
 from .claims import api_claims
 from . import finance
+from . import review
+from .archive import api_archive
+api.include_router(api_archive)
 api.include_router(api_claims)
 
 class Login(BaseModel):

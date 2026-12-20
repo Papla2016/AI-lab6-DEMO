@@ -36,3 +36,8 @@ CREATE TABLE IF NOT EXISTS closings(cid TEXT REFERENCES cases, stage INTEGER, at
 CREATE TABLE IF NOT EXISTS bills(id INTEGER PRIMARY KEY, ref TEXT UNIQUE, cid TEXT REFERENCES cases, other TEXT REFERENCES cases, amount INTEGER, first INTEGER, rule TEXT, actor TEXT, approver TEXT, oid INTEGER REFERENCES orders, created TEXT);
 CREATE TABLE IF NOT EXISTS reviews(id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases,stage INTEGER,actor TEXT,at TEXT,question TEXT,reviewer TEXT REFERENCES users,file INTEGER REFERENCES files,representative TEXT,expires TEXT,UNIQUE(cid,stage));
 CREATE TABLE IF NOT EXISTS letters(id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases,stage INTEGER,actor TEXT,at TEXT,address TEXT,body TEXT,kind TEXT);
+CREATE TABLE IF NOT EXISTS disputes(id INTEGER PRIMARY KEY, cid TEXT REFERENCES cases, calc INTEGER REFERENCES calculations, position INTEGER, question TEXT, created TEXT, reviewer TEXT, finding TEXT, evidence INTEGER REFERENCES files, ruling TEXT, manager TEXT, response INTEGER REFERENCES letters);
+CREATE TABLE IF NOT EXISTS revocations(cid TEXT REFERENCES cases,stage INTEGER,actor TEXT,at TEXT,reason TEXT,PRIMARY KEY(cid,stage));
+CREATE TABLE IF NOT EXISTS recoveries(id INTEGER PRIMARY KEY, cid TEXT REFERENCES cases, payment INTEGER UNIQUE REFERENCES orders, debtor TEXT, amount INTEGER, basis TEXT, actor TEXT, created TEXT);
+CREATE TABLE IF NOT EXISTS receipts(id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases,ref TEXT UNIQUE,amount INTEGER,effective TEXT,registered TEXT,actor TEXT,recovery INTEGER REFERENCES recoveries,allocated TEXT,allocator TEXT);
+CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases,actor TEXT,created TEXT,cutoff TEXT,mode TEXT,body TEXT);

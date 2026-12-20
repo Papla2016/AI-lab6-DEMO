@@ -1,0 +1,81 @@
+"""Create a restricted case export, or an offline recovery snapshot."""
+import json,shutil,zipfile,tempfile,sys
+from fastapi import APIRouter,Request
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
+from .core import *
+
+api_archive=APIRouter()
+
+def sha(path):
+    with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+
+@api_archive.get('/archive/{cid}')
+def archive(cid:str,r:Request):
+    with tx(r) as db:
+        u=user(db,r)
+        allow(u,'manager','control','adjuster')
+        c=getcase(db,u,cid)
+        data=summary(c,u)
+        for reader in readers:reader(db,u,c,data)
+        data['excluded']=['Банковские реквизиты','Ключи обмена','Сеансы пользователей']
+        data['exported']=now()
+        data['by']=u['login']
+        with tempfile.NamedTemporaryFile(delete=False,suffix='.zip') as tmp:
+            with zipfile.ZipFile(tmp,'w') as z:
+                for f in data['files']:
+                    path=r.app.state.home/'files'/f['sha']
+                    if not path.exists() or sha(path)!=f['sha']:
+                        f['gap']=True
+                        title='Восстановить файл №'+str(f['id'])
+                        if not row(db,'SELECT 1 FROM tasks WHERE cid=? AND title=?',cid,title):
+                            db.execute("INSERT INTO tasks(cid,title,assignee,created) VALUES(?,?,'admin',?)",(cid,title,now()))
+                    else:z.write(path,'files/'+f['sha'])
+                z.writestr('manifest.json',json.dumps(data,ensure_ascii=False,indent=2))
+        audit(db,u['login'],cid,'Выгрузка','Без банковских реквизитов и ключей')
+    return FileResponse(tmp.name,filename=cid+'.zip',background=BackgroundTask(Path(tmp.name).unlink))
+
+def validate(home):
+    with closing(sqlite3.connect(home/'base.db')) as db:
+        if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok' or db.execute('PRAGMA foreign_key_check').fetchone():
+            raise ValueError('Нарушена целостность базы')
+        for (h,) in db.execute('SELECT DISTINCT sha FROM files'):
+            if sha(home/'files'/h)!=h:raise ValueError('Нарушен хеш файла')
+        for cid,component,val in db.execute('SELECT * FROM balances'):
+            if db.execute('SELECT sum(amount) FROM ledger WHERE cid=? AND component=?',(cid,component)).fetchone()[0]!=val:
+                raise ValueError('Расхождение остатка '+cid)
+        return dict(cases=db.execute('SELECT count(*) FROM cases').fetchone()[0],
+                    pending=[x[0] for x in db.execute("SELECT id FROM orders WHERE state='Отправлено'")])
+
+def backup(src,dst):
+    if not (src/'base.db').is_file():raise ValueError('Нет базы')
+    dst.mkdir(mode=0o700)
+    (dst/'files').mkdir()
+    with closing(sqlite3.connect(src/'base.db')) as lock,closing(sqlite3.connect(src/'base.db')) as source,closing(sqlite3.connect(dst/'base.db')) as target:
+        lock.execute('BEGIN IMMEDIATE')
+        source.backup(target)
+        target.execute('DELETE FROM sessions')
+        target.commit()
+        target.execute('PRAGMA journal_mode=DELETE')
+        for (h,) in source.execute('SELECT DISTINCT sha FROM files'):
+            shutil.copyfile(src/'files'/h,dst/'files'/h)
+    manifest=validate(dst)
+    manifest.update(at=now(),hashes={str(p.relative_to(dst)):sha(p) for p in (dst/'base.db',*(dst/'files').iterdir())})
+    (dst/'snapshot.json').write_text(json.dumps(manifest,indent=2))
+    return manifest
+
+def restore(src,dst):
+    manifest=json.loads((src/'snapshot.json').read_text())
+    dst.mkdir(mode=0o700)
+    (dst/'files').mkdir()
+    for name,h in manifest['hashes'].items():
+        if name!='base.db' and (not name.startswith('files/') or name!='files/'+h or len(h)!=64 or any(x not in 'abcdef0123456789' for x in h)):
+            raise ValueError('Недопустимый путь')
+        if sha(src/name)!=h:raise ValueError('Нарушена целостность копии')
+        shutil.copyfile(src/name,dst/name)
+    if not (dst/'base.db').is_file():raise ValueError('Нет базы')
+    return validate(dst)
+
+if __name__=='__main__':
+    mode,src,dst=sys.argv[1:]
+    print({'backup':backup,'restore':restore}[mode](Path(src),Path(dst)))
