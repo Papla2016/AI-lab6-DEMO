@@ -20,6 +20,7 @@ def create(home):
 from fastapi import APIRouter
 api=APIRouter(prefix='/api')
 from .claims import api_claims
+from . import finance
 api.include_router(api_claims)
 
 class Login(BaseModel):

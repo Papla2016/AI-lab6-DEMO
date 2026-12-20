@@ -115,3 +115,93 @@ class Workflow(unittest.TestCase):
         results=upload([b'a',b'b',b'\xff']+[str(i).encode() for i in range(7)])
         self.assertEqual([x['result'] for x in results].count('Принят'),7)
         self.assertEqual(len(self.detail()['files']),9)
+
+    def approved(self,amount=260000,share='1'):
+        self.act(amount)
+        self.calc()
+        self.do('approve',403,reason='Сам')
+        self.login('manager')
+        self.do('approve',reason='Согласовано')
+        self.login('finance')
+        parts=[dict(share=share,recipient='А',basis='Собственник')]
+        if share!='1':parts.append(dict(share='0.5',recipient='Б',basis='Подрядчик'))
+        self.do('allocate',parts=parts)
+        self.aid=str(self.detail()['allocations'][0]['id'])
+
+    def issue(self,amount,aid=None):
+        return self.do('order',allocation=aid or self.aid,amount=amount,account='TEST-A')['id']
+
+    def send(self,oid):
+        self.login('checker')
+        self.do('verify',id=oid)
+        self.login('finance')
+        return self.do('send',id=oid)['key']
+
+    def pay(self,oid,amount,result='Проведено',version='1',**options):
+        p=dict(id=oid,amount=amount,result=result,reference='B'+str(oid),currency='RUB',version=version,effective='2027-03-19',reason='Счёт закрыт')
+        p.update(options)
+        return self.do('bank',**p)
+
+    def test_split(self):
+        self.approved()
+        x=self.issue(70000)
+        self.do('verify',403,id=x)
+        self.assertEqual(self.send(x),self.do('send',id=x)['key'])
+        self.pay(x,70000)
+        self.assertTrue(self.pay(x,70000)['duplicate'])
+        y=self.issue(175000)
+        self.send(y)
+        self.pay(y,175000)
+        self.assertEqual(len(self.detail()['ledger']),3)
+        self.login('adjuster')
+        self.do('close',reason='Завершено')
+        self.assertEqual(self.detail()['closings'][0]['paid'],24500000)
+        self.do('reserve',422,component='Юрист',amount=100,reason='Правка')
+
+    def test_reserve(self):
+        self.approved()
+        self.do('reserve',amount=180000,component='Возмещение',reason='Пересмотр')
+        x=self.issue(70000)
+        y=self.issue(20000)
+        self.send(x)
+        self.send(y)
+        self.pay(x,70000)
+        self.pay(y,20000,'Отказ')
+        self.pay(x,70000)
+        self.do('transfer',422,source='Возмещение',target='Юрист',amount=110001,reason='Тест')
+        self.assertEqual(self.detail()['balances'][0]['value'],11000000)
+        self.assertEqual(len(self.detail()['ledger']),3)
+        self.assertTrue(self.pay(x,71000)['conflict'])
+        self.assertTrue(self.detail()['tasks'])
+
+    def test_replacement(self):
+        self.approved(260000,'0.5')
+        x=self.issue(122500)
+        y=self.issue(122500,str(self.detail()['allocations'][1]['id']))
+        self.send(x)
+        self.send(y)
+        self.pay(x,122500)
+        self.pay(y,122500,'Отказ')
+        z=self.do('replace',id=y,account='TEST-B',reason='Новый счёт')['id']
+        self.do('send',422,id=z)
+        self.do('verify',403,id=z)
+        self.send(z)
+        self.pay(z,122500,version='2')
+        self.pay(x,122500)
+        self.assertEqual([o['state'] for o in self.detail()['orders']],['Проведено','Заменено','Проведено'])
+        self.assertEqual(self.detail()['balances'][0]['value'],0)
+
+    def test_change_before_send(self):
+        self.approved(260000,'0.5')
+        x=self.issue(122500)
+        y=self.issue(122500,str(self.detail()['allocations'][1]['id']))
+        self.login('checker')
+        for oid in (x,y):self.do('verify',id=oid)
+        self.login('finance')
+        z=self.do('replace',id=y,account='TEST-2',reason='Смена')['id']
+        self.do('send',422,id=y)
+        self.do('send',422,id=z)
+        self.do('send',id=x)
+        self.send(z)
+        self.assertTrue(self.pay(z,122500,version='2',currency='USD')['conflict'])
+        self.assertEqual(self.detail()['balances'][0]['value'],24500000)
