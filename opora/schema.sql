@@ -20,3 +20,9 @@ CREATE TABLE IF NOT EXISTS cases (
 CREATE TABLE IF NOT EXISTS tasks (
  id INTEGER PRIMARY KEY, cid TEXT REFERENCES cases, title TEXT, assignee TEXT, created TEXT, resolution TEXT
 );
+CREATE TABLE IF NOT EXISTS inbound(source TEXT, ext TEXT, hash TEXT, raw TEXT, cid TEXT REFERENCES cases, PRIMARY KEY(source,ext));
+CREATE TABLE IF NOT EXISTS policies(cid TEXT PRIMARY KEY REFERENCES cases, number TEXT UNIQUE, version TEXT, body TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS inspections(id INTEGER PRIMARY KEY, cid TEXT REFERENCES cases, stage INTEGER, expert TEXT, at TEXT, body TEXT);
+CREATE TABLE IF NOT EXISTS calculations(id INTEGER PRIMARY KEY, cid TEXT REFERENCES cases, stage INTEGER, act INTEGER REFERENCES inspections, author TEXT, at TEXT, body TEXT, gross INTEGER, fee INTEGER, total INTEGER, delta INTEGER);
+CREATE TABLE IF NOT EXISTS decisions(calc INTEGER PRIMARY KEY REFERENCES calculations, actor TEXT, at TEXT, verdict TEXT, comment TEXT, route TEXT);
+CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, cid TEXT REFERENCES cases, name TEXT, sha TEXT, kind TEXT, actor TEXT, at TEXT, stage INTEGER, UNIQUE(cid,sha));

@@ -19,6 +19,8 @@ def create(home):
 
 from fastapi import APIRouter
 api=APIRouter(prefix='/api')
+from .claims import api_claims
+api.include_router(api_claims)
 
 class Login(BaseModel):
     login:str=Field(max_length=32)
