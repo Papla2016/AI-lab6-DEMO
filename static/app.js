@@ -926,6 +926,27 @@ function finance() {
         "Перенести резерв",
       ) +
       "</details>";
+  if (fin && c.transfers.some(t => t.reversible)) {
+    html += '<details class="box"><summary>Отменить перенос</summary>' +
+      form("reverse", grid(select("id", "Перенос", c.transfers.filter(t => t.reversible).map(t =>
+        [t.id, "№" + t.id + " · " + t.source + " → " + t.target + " · " + rub(t.amount)])) +
+        reason()), "Записать обратные движения") + "</details>";
+  }
+  if (open && is("manager","finance") || c.reconciliations.length) {
+    html += box("Финансовая сверка", (open && is("finance","manager") ?
+      form("reconcile", "", "Сверить обязательства и резервы") : "") +
+      c.reconciliations.slice().reverse().map(r => '<details><summary>Сверка №' + r.id +
+        ' · версия дела ' + r.rev + ' · ' + esc(r.actor) + ' · ' + date(r.at) + ' · замечаний ' +
+        r.body.issues.length + '</summary>' + info({"К возмещению":rub(r.body.commitment),
+          "Резерв возмещения":rub(r.body.reserve), "Оплачено":rub(r.body.paid),
+          "В работе":rub(r.body.unpaid), "Счета к оплате":rub(r.body.bills)}) +
+        r.body.issues.map(i => '<p class="note">' + esc(i) + '</p>').join("") + '</details>').join(""));
+  }
+  for (const m of c.deferred) {
+    html += box("Подтверждена оплата №" + m.oid + " · ожидает учёта",
+      '<p class="note">Восстановите резерв. Повторно передавать распоряжение в банк нельзя.</p>' +
+      (fin ? form("post_confirmed", hidden("id",m.id) + grid(reason()), "Учесть подтверждение") : ""));
+  }
   if (me.paused) html += '<p class="note">После восстановления отправка приостановлена до сверки.</p>';
   if (c.exchange.length) {
     html += box("Обмен с банком · MOCK", table(
@@ -996,7 +1017,7 @@ function finance() {
           o.creator === me.login
             ? "<p>Нужен другой финансовый специалист для проверки</p>"
             : form("verify", key, "Подтвердить реквизиты");
-      if (!me.paused && (o.state === "Готово" || (!me.bank_async && o.state === "Отправлено")))
+      if (!me.paused && !c.deferred.some(m => m.oid === o.id) && (o.state === "Готово" || (!me.bank_async && o.state === "Отправлено")))
         controls += form(
           "send",
           key + (me.bank_async ? grid(select("scenario", "Сценарий банка · MOCK", [
@@ -1372,12 +1393,21 @@ function reports() {
         "Создать требование",
       ),
     );
+  if (is("manager")) {
+    const paid = c.orders.filter(o => o.allocation && o.state === "Проведено" &&
+      !c.recoveries.some(r => r.payment === o.id) && !c.returns.some(r => r.oid === o.id));
+    if (paid.length) html += '<details class="box"><summary>Требование возврата переплаты</summary>' +
+      form("overpayment", grid(select("id", "Оплата", paid.map(o =>
+        [o.id, "№" + o.id + " · " + o.recipient + " · " + rub(o.amount)])) +
+        select("file", "Документ", c.files.filter(f => !f.successor).map(f => [f.id, f.name])) +
+        money("amount", "Излишне выплачено, ₽") + reason()), "Зарегистрировать переплату") + "</details>";
+  }
   html += box(
     "Взыскания",
     table(
-      ["№", "Должник", "Основание", "Требование", "Остаток"],
+      ["№", "Вид", "Должник", "Основание", "Требование", "Остаток"],
       c.recoveries.map((x) => [
-        x.id,
+        x.id, x.kind + " · платёж №" + x.payment + (x.file ? " · файл №" + x.file : ""),
         x.debtor,
         x.basis,
         rub(x.amount),

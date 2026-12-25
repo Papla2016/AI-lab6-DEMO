@@ -48,7 +48,7 @@ def archive(cid: str, r: Request):
             "event", "received", "event_from", "event_to", "contact", "sample", "deductible",
             "files", "event_history", "participants", "amendments", "policy", "acts", "calcs", "rights",
             "bills", "balances", "ledger", "orders", "closings", "reviews", "letters",
-            "allocations", "messages", "returns", "disputes", "revocations", "recoveries", "receipts", "reports",
+            "reconciliations", "transfers", "allocations", "messages", "returns", "disputes", "revocations", "recoveries", "receipts", "reports",
         }
         data = {field: value for field, value in data.items() if field in allowed}
         data["excluded"] = [

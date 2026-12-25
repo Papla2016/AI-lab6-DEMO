@@ -120,7 +120,8 @@ def recovery(db, u, c, p):
     payment = item(db, c, p, "orders")
     amt = cents(p.get("amount"))
     check(
-        payment["state"] == "Проведено" and 0 < amt <= payment["amount"],
+        payment["state"] == "Проведено" and 0 < amt <= payment["amount"]
+        and not row(db, "SELECT 1 FROM bank_returns WHERE oid=?", payment["id"]),
         "Требование должно быть в пределах выплаты",
     )
     check(
@@ -165,7 +166,8 @@ def apply_receipt(db, u, c, p):
         c["id"],
     )
     check(
-        not receipt["recovery"] and claim,
+        not receipt["recovery"] and claim
+        and not row(db, "SELECT 1 FROM bank_returns WHERE oid=?", claim["payment"]),
         "Нужно нераспределённое поступление и требование",
     )
     used = row(
@@ -262,5 +264,9 @@ def extra(db, u, c, out):
         return
     for table in ("disputes", "revocations", "recoveries", "receipts", "reports"):
         out[table] = rows(db, f"SELECT * FROM {table} WHERE cid=? ORDER BY rowid", cid)
+    for rec in out["recoveries"]:
+        over = row(db,"SELECT file FROM overpayments WHERE recovery=?", rec["id"])
+        rec["kind"] = "Переплата" if over else "Взыскание"
+        rec["file"] = over["file"] if over else None
     for rep in out["reports"]:
         rep["body"] = json.loads(rep["body"])

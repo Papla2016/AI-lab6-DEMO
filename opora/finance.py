@@ -377,7 +377,7 @@ def verify(db, u, c, p):
 @action("send", "finance")
 def send(db, u, c, p):
     o = find_order(db, c, p)
-    check(o["state"] in ("Готово", "Отправлено"), "Отправка недоступна")
+    check(o["state"] in ("Готово", "Отправлено") and not deferred(db,o["id"]), "Отправка недоступна")
     db.execute(
         "UPDATE orders SET state='Отправлено',sent=coalesce(sent,?) WHERE id=?",
         (now(), o["id"]),
@@ -404,7 +404,15 @@ def dispute(db, c, oid, reason):
 
 @action("resolve", "finance")
 def resolve(db, u, c, p):
+    from .accounting import REVIEW,snapshot
     check(type(p.get("id")) is int, "Номер задачи")
+    task = row(db, "SELECT title FROM tasks WHERE id=? AND cid=?",p["id"],c["id"])
+    if task and task["title"] == REVIEW:
+        check(not snapshot(db,c)["issues"],"Сначала устраните расхождения сверки")
+    if task and task["title"].endswith(DEFERRED):
+        check(not row(db,"""SELECT 1 FROM orders o JOIN messages m ON m.oid=o.id
+                   WHERE o.cid=? AND o.state='Отправлено' AND m.result=?""", c["id"],DEFERRED),
+              "Сначала отразите подтверждённую оплату")
     check(
         db.execute(
             "UPDATE tasks SET resolution=? WHERE id=? AND cid=? AND assignee='finance' AND resolution IS NULL",
@@ -413,6 +421,53 @@ def resolve(db, u, c, p):
         "Нет открытой задачи",
     )
     return {"note": field(p, "reason")}
+
+
+
+DEFERRED = "Недостаточно резерва для подтверждённой оплаты"
+
+
+def deferred(db, oid):
+    return row(db, "SELECT 1 FROM messages WHERE oid=? AND result=?",oid,DEFERRED)
+
+
+def post_payment(db,u,c,o,ref,effective):
+    amount = o["amount"]
+    bill = row(db, "SELECT * FROM bills WHERE oid=?", o["id"])
+    parts = [(c, amount)]
+    if bill:
+        other = getcase(db, u, bill["other"])
+        parts = [(c, bill["first"]), (other, amount - bill["first"])]
+    if any(
+        (balance(db, target, o["component"]) or 0) < part for target, part in parts
+    ):
+        return False
+    for target, part in parts:
+        movement(
+            db, u, target, o["component"], "Оплата", -part, ref, o["op"], effective
+        )
+        if target["id"] != c["id"]:
+            change(db, target, rev=target["rev"] + 1)
+            audit(db, u["login"], target["id"], "Оплата счёта", ref)
+    return True
+
+
+@action("post_confirmed","finance")
+def post_confirmed(db,u,c,p):
+    check(type(p.get("id")) is int,"Выберите подтверждение")
+    reason=field(p,"reason")
+    m = row(db,"SELECT * FROM messages WHERE id=? AND result=?",p["id"],DEFERRED)
+    check(m,"Не найдено отложенное подтверждение")
+    o = row(db,"SELECT * FROM orders WHERE id=? AND cid=? AND state='Отправлено'",m["oid"],c["id"])
+    oid, version, amount, currency, result, effective, _ = json.loads(m["payload"])
+    check(o and (oid,version,amount,currency,result)==(o["id"],str(o["version"]),o["amount"],"RUB","Проведено"),
+          "Подтверждение уже проведено или не соответствует документу")
+    check(post_payment(db,u,c,o,m["reference"],effective),DEFERRED)
+    db.execute("UPDATE orders SET state='Проведено',paid=? WHERE id=?",(effective,oid))
+    # Continue polling at the saved event cursor. Never retransmit a confirmed order.
+    db.execute("""UPDATE bank_queue SET state='Принято банком',retry_at=0,error=NULL
+                  WHERE oid=? AND accepted AND state='Разбор'""",(oid,))
+    return {"note":f"Учтено подтверждение №{m['id']} · {reason}"}
 
 
 @action("bank", "finance", closed=True)
@@ -440,7 +495,7 @@ def bank(db, u, c, p):
                    (ref, o["id"], body, state, now()))
         result = dispute(db, c, o["id"], "Возврат банка · проверить дальнейшее решение")
         return {"note": result["note"]}
-    if prev or not valid or o["state"] != "Отправлено" or state == "Возврат":
+    if prev or not valid or o["state"] != "Отправлено" or state == "Возврат" or deferred(db,o["id"]):
         result = "Противоречие или несовпадение данных"
         db.execute(
             "INSERT INTO messages(reference,oid,payload,result,at) VALUES(?,?,?,?,?)",
@@ -448,27 +503,13 @@ def bank(db, u, c, p):
         )
         return dispute(db, c, o["id"], result)
     if state == "Проведено":
-        bill = row(db, "SELECT * FROM bills WHERE oid=?", o["id"])
-        parts = [(c, amount)]
-        if bill:
-            other = getcase(db, u, bill["other"])
-            parts = [(c, bill["first"]), (other, amount - bill["first"])]
-        if any(
-            (balance(db, target, o["component"]) or 0) < part for target, part in parts
-        ):
-            result = "Недостаточно резерва для подтверждённой оплаты"
+        if not post_payment(db,u,c,o,ref,effective):
+            result = DEFERRED
             db.execute(
                 "INSERT INTO messages(reference,oid,payload,result,at) VALUES(?,?,?,?,?)",
                 (ref, o["id"], body, result, now()),
             )
             return dispute(db, c, o["id"], result)
-        for target, part in parts:
-            movement(
-                db, u, target, o["component"], "Оплата", -part, ref, o["op"], effective
-            )
-            if target["id"] != c["id"]:
-                change(db, target, rev=target["rev"] + 1)
-                audit(db, u["login"], target["id"], "Оплата счёта", ref)
     db.execute(
         "INSERT INTO messages(reference,oid,payload,result,at) VALUES(?,?,?,?,?)",
         (ref, o["id"], body, state, now()),
@@ -573,6 +614,8 @@ def financial(db, u, c, out):
         "SELECT id,reference,oid,result,at FROM messages WHERE oid IN (SELECT id FROM orders WHERE cid=?)",
         cid,
     )
+    sent = {o["id"] for o in out["orders"] if o["state"]=="Отправлено"}
+    out["deferred"]=[m for m in out["messages"] if m["oid"] in sent and m["result"] == DEFERRED]
     if u["role"] == "finance" and out["orders"]:
         audit(db, u["login"], cid, "Просмотр учебных реквизитов")
 

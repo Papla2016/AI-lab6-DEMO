@@ -56,6 +56,25 @@ class Bank(unittest.TestCase):
         from opora.exchange import poll
         poll(self.w.home, self.bank)
 
+    def test_deferred_and_duplicate(self):
+        self.initialize()
+        w=self.w
+        self.queue("duplicate")
+        self.tick()
+        w.do("reserve",amount=60000,component="Возмещение",reason="Ошибка оценки")
+        self.clock+=60
+        self.tick()
+        d=w.detail()
+        self.assertEqual(d["exchange"][0]["state"],"Разбор")
+        w.do("reserve",amount=245000,component="Возмещение",reason="Уточнение")
+        w.do("post_confirmed",id=d["deferred"][0]["id"],reason="Резерв восстановлен")
+        with patch.object(self.bank,"post",wraps=self.bank.post) as spy:
+            self.tick()
+            self.assertNotIn("/v1/orders",[c.args[0] for c in spy.call_args_list])
+        self.assertEqual(w.detail()["exchange"][0]["processed"],2)
+        self.assertEqual(w.detail()["exchange"][0]["state"],"Завершено")
+        self.assertEqual(w.detail()["balances"][0]["value"],17500000)
+
     def test_duplicate_and_timeout(self):
         self.initialize()
         w = self.w

@@ -7,7 +7,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import exchange, finance, review  # noqa: F401 — register action handlers
+from . import exchange, finance, review, accounting  # noqa: F401 — register action handlers
 from .archive import api_archive
 from .workplace import work_api
 from .claims import api_claims, latest, verified_files, verify_material
@@ -274,8 +274,8 @@ def command(cid: str, op: str, p: dict, r: Request):
                     ),
                     "Требуется разбор новых условий руководителем",
                 )
-            if op in ("grant_right", "send"):
-                fid = p.get("file") if op == "grant_right" else None
+            if op in ("grant_right", "send", "overpayment"):
+                fid = p.get("file") if op != "send" else None
                 if op == "send":
                     order = finance.find_order(db, c, p)
                     if order["allocation"]:
