@@ -116,3 +116,54 @@ class Bank(unittest.TestCase):
         self.tick()
         self.assertEqual(self.bank.post("/v1/status", json={"key":key}).status_code, 404)
         self.assertEqual(self.w.detail()["exchange"][0]["state"], "Разбор")
+
+    def test_restore_with_late_confirmation(self):
+        from opora.archive import backup, restore
+        from opora.core import connect
+        from opora.exchange import poll
+        self.initialize()
+        self.queue("paid")
+        self.tick()
+        src, dst = self.store / "copy", self.store / "dr"
+        backup(self.w.home, src)
+        self.clock += 60
+        self.assertEqual(len(restore(src, dst)["pending"]), 1)
+        with patch.object(self.bank, "post", wraps=self.bank.post) as spy:
+            poll(dst, self.bank)
+            spy.assert_not_called()
+            from opora.exchange import reconcile
+            report = reconcile(dst, self.bank, resume=False)
+            self.assertEqual(report["confirmed"], 1)
+            self.assertTrue((dst / "exchange.paused").exists())
+            reconcile(dst, self.bank, resume=True)
+            self.assertFalse((dst / "exchange.paused").exists())
+            poll(dst, self.bank)
+            self.assertNotIn("/v1/orders", [c.args[0] for c in spy.call_args_list])
+        with connect(dst, False) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM ledger WHERE kind='Оплата'").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT value FROM balances").fetchone()[0], 17500000)
+
+    def test_restore_with_missing_operation(self):
+        from opora.archive import backup, restore
+        self.initialize()
+        src, dst = self.store / "copy", self.store / "dr"
+        backup(self.w.home, src)
+        self.queue("paid")
+        self.tick()
+        restore(src, dst)
+        self.assertTrue((dst / "exchange.paused").exists())
+        from opora.exchange import reconcile
+        result = reconcile(dst, self.bank, resume=True)
+        self.assertEqual(result["unknown"], 1)
+        self.assertTrue((dst / "exchange.paused").exists())
+
+    def test_return_in_historical_report(self):
+        self.initialize()
+        self.queue("returned")
+        self.tick()
+        self.clock += 60
+        self.tick()
+        report = self.w.do("report", cutoff="2099-01-01", mode="Пересчитано")
+        self.assertEqual(report["totals"]["Оплачено"], 7000000)
+        self.assertEqual(report["totals"]["Возвращено банком"], 7000000)
+        self.assertEqual(report["totals"]["Возмещение"], 17500000)

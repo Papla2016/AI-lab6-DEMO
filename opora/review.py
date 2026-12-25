@@ -196,12 +196,17 @@ def report(db, u, c, p):
         c["id"],
         cutoff,
     )
+    returns = rows(db, """SELECT b.oid id,b.reference ref,b.amount,b.registered,b.effective
+                 FROM bank_returns b JOIN orders o ON b.oid=o.id
+                 WHERE o.cid=? AND b.effective<=? ORDER BY b.oid""", c["id"], cutoff)
     late = []
     totals = {"Оплачено": 0, "Поступило": 0, "Распределено": 0}
     details = []
-    for m in ledger + receipts:
+    totals["Возвращено банком"] = 0
+    for m in ledger + receipts + returns:
         is_payment = "component" in m
-        title = ("Движение " if is_payment else "Поступление ") + str(m["id"])
+        is_return = not is_payment and "recovery" not in m
+        title = ("Движение " if is_payment else "Возврат " if is_return else "Поступление ") + str(m["id"])
         if m["registered"][:10] > cutoff:
             late.append(title + " · регистрация " + m["registered"][:10])
             if known:
@@ -211,6 +216,8 @@ def report(db, u, c, p):
             totals[k] = totals.get(k, 0) + m["amount"]
             if m["kind"] == "Оплата":
                 totals["Оплачено"] -= m["amount"]
+        elif is_return:
+            totals["Возвращено банком"] += m["amount"]
         else:
             totals["Поступило"] += m["amount"]
             if m["allocated"] and (not known or m["allocated"][:10] <= cutoff):
@@ -227,7 +234,7 @@ def report(db, u, c, p):
             ]
         )
     body = {
-        "formula": "F1 · RUB",
+        "formula": "F2 · RUB · возвраты отдельно",
         "case": c["id"],
         "rev": c["rev"],
         "totals": totals,

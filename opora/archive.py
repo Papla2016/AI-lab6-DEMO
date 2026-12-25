@@ -162,9 +162,8 @@ def restore(src, dst):
         shutil.copyfile(src / name, dst / name)
     if not (dst / "base.db").is_file():
         raise ValueError("Нет базы")
-    with closing(sqlite3.connect(dst / "base.db")) as db:
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bank_queue'").fetchone() and db.execute("SELECT 1 FROM bank_queue").fetchone():
-            (dst / "exchange.paused").touch()
+    # Even an empty local outbox can be missing transactions after the snapshot.
+    (dst / "exchange.paused").touch()
     return validate(dst)
 
 

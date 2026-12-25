@@ -1426,7 +1426,7 @@ function reports() {
   for (const r of [...c.reports].reverse())
     html += box(
       "№" + r.id + " · " + r.mode + " · " + r.cutoff,
-      "<p>" +
+      "<p>" + esc(r.body.formula) + " · " +
         date(r.created) +
         " UTC · " +
         r.body.formula +

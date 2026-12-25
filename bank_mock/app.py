@@ -56,6 +56,12 @@ def create(home: Path, clock=time.time):
                 raise HTTPException(409, "Содержание операции изменено")
         return {"accepted": True, "mode": "MOCK"}
 
+    @app.get("/v1/inventory")
+    def inventory():
+        # This API is isolated on the internal Compose network, one bank per stand.
+        with closing(sqlite3.connect(path)) as db:
+            return {"mode": "MOCK", "keys": [r[0] for r in db.execute("SELECT key FROM operations")]}
+
     @app.post("/v1/status")
     def status(lookup: Lookup):
         with closing(sqlite3.connect(path)) as db:

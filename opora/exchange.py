@@ -165,3 +165,39 @@ async def worker(home, url):
     finally:
         stop.set()
         await task
+
+
+def reconcile(home, client, *, resume=False):
+    """Offline restore only. Read the independent journal, never submit orders."""
+    marker = home / "exchange.paused"
+    if not marker.is_file():
+        raise ValueError("Сверка разрешена только в приостановленной копии")
+    with connect(home, False) as db:
+        ops = {x["op"]: x for x in rows(db, """SELECT o.id,o.op,o.account,o.version,o.amount,q.scenario
+                FROM orders o JOIN bank_queue q ON q.oid=o.id""")}
+    inventory = client.get("/v1/inventory").raise_for_status().json()
+    check(inventory["mode"] == "MOCK", "Неверный контур")
+    bank_keys = set(inventory["keys"])
+    unknown = len(bank_keys.symmetric_difference(ops))
+    statuses = {}
+    for key in bank_keys.intersection(ops):
+        local = ops[key]
+        status = client.post("/v1/status", json={"key": key}).raise_for_status().json()
+        expected = {"key": key, "currency": "RUB",
+                    **{k: local[k] for k in ("id", "amount", "scenario", "account", "version")}}
+        if status["mode"] != "MOCK" or status["order"] != expected:
+            unknown += 1
+        else:
+            statuses[local["id"]] = status
+    with connect(home) as db:
+        for oid, status in statuses.items():
+            apply_events(db, oid, status)
+        unresolved = row(db, "SELECT count(*) FROM bank_queue WHERE state='Разбор'")[0]
+        confirmed = row(db, "SELECT count(*) FROM orders o JOIN bank_queue q ON q.oid=o.id "
+                            "WHERE o.state='Проведено'")[0]
+        resume = bool(resume and not unknown and not unresolved)
+        result = {"unknown": unknown, "unresolved": unresolved, "confirmed": confirmed, "resumed": resume}
+        audit(db, "bank-mock", None, "Сверка восстановления", str(result))
+    if resume:
+        marker.unlink()
+    return result

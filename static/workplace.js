@@ -65,7 +65,7 @@ function workTable(view, entries) {
     approvals: ["Расчёт", "Автор", "Ущерб", "Франшиза", "К утверждению"],
     documents: ["Материал", "Формат", "Автор", "Этап", "Добавлен · UTC"],
     payments: ["Распоряжение", "Получатель", "Компонент", "Сумма", "Состояние"],
-    portfolio: ["Дата приёма", "Резерв", "В распоряжениях¹", "Оплачено", "Поступило"],
+    portfolio: ["Дата приёма", "Резерв", "В распоряжениях¹", "Оплачено", "Возвраты", "Поступило"],
   };
   if (!entries.length) return '<div class="empty"><h3>Записей нет</h3><p>Проверьте фильтры и область доступа.</p></div>';
   return '<div class="scroll"><table class="register-table"><thead><tr>' +
@@ -78,7 +78,7 @@ function workTable(view, entries) {
         case "approvals": fields = ["№" + x.nr, esc(x.author), rub(x.gross), rub(x.fee), rub(x.total)]; break;
         case "documents": fields = ['<a href="/api/files/' + x.nr + '">' + esc(x.name) + '</a>', esc(x.state), esc(x.actor), x.stage, date(x.at)]; break;
         case "payments": fields = ["№" + x.nr + " · v" + x.version, esc(x.recipient), esc(x.component), rub(x.amount), badge(x.state)]; break;
-        case "portfolio": fields = [esc(x.at), rub(x.reserve), rub(x.pending ?? 0), rub(x.paid ?? 0), rub(x.receipts ?? 0)]; break;
+        case "portfolio": fields = [esc(x.at), rub(x.reserve), rub(x.pending ?? 0), rub(x.paid ?? 0), rub(x.returned ?? 0), rub(x.receipts ?? 0)]; break;
       }
       return '<tr><td><button class="case-link" data-action="pick" data-key="' + esc(x.cid) +
         '" data-tab="' + esc(tab) + '">' + esc(x.cid) + '</button></td>' +
@@ -104,7 +104,7 @@ async function renderWorkList(view) {
         ["Резерв · известный", totals.reserve], ["В распоряжениях¹", totals.pending],
         ["Оплачено", totals.paid], ["Поступило", totals.receipts],
       ].map(([label, amount]) => '<div class="metric"><small>' + label + '</small><b>' +
-        rub(amount) + '</b></div>').join("") + '</div><p>Без оценки резерва: ' +
+        rub(amount) + '</b></div>').join("") + '</div><p>Возвраты банка: ' + rub(totals.returned) + ' · Без оценки резерва: ' +
         totals.unestimated + '. ¹ В проверке, готовы и отправлены. Общий счёт в ожидании показан у основного дела, оплата — по распределению.</p>';
     }
     const options = [["", "Все состояния"], ...data.states.map(x => [x.state, x.state + " · " + x.count])];

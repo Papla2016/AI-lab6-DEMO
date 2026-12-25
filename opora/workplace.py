@@ -102,7 +102,8 @@ SOURCES = {
         (SELECT -sum(amount) FROM ledger WHERE cid=c.id AND kind='Оплата') paid,
         (SELECT sum(amount) FROM orders WHERE cid=c.id AND state IN
          ('Проверка','Готово','Отправлено')) pending,
-        (SELECT sum(amount) FROM receipts WHERE cid=c.id) receipts
+        (SELECT sum(amount) FROM receipts WHERE cid=c.id) receipts,
+        (SELECT sum(b.amount) FROM bank_returns b JOIN orders o ON b.oid=o.id WHERE o.cid=c.id) returned
         FROM scope c""",
     "tasks": """
         SELECT w.cid, c.description, w.id nr, w.title, w.assignee, w.due, w.created at,
@@ -162,7 +163,7 @@ def register(view: str, r: Request, q: str = Query("", max_length=200),
         if view == "portfolio":
             totals += """,coalesce(sum(reserve),0) reserve,coalesce(sum(paid),0) paid,
                 coalesce(sum(pending),0) pending,coalesce(sum(receipts),0) receipts,
-                count(*)-count(reserve) unestimated"""
+                coalesce(sum(returned),0) returned, count(*)-count(reserve) unestimated"""
         summary = dict(db.execute(base + "SELECT " + totals + filtered, args).fetchone())
         order = "at DESC, cid" + (", nr DESC" if view != "portfolio" else "")
         if view == "tasks":
