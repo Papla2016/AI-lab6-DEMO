@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from . import exchange, finance, review, accounting  # noqa: F401 — register action handlers
 from .archive import api_archive
+from .intake import intake_api
 from .workplace import work_api
 from .claims import api_claims, latest, verified_files, verify_material
 from .core import (
@@ -33,6 +34,7 @@ from .core import (
 
 api = APIRouter(prefix="/api")
 api.include_router(api_archive)
+api.include_router(intake_api)
 api.include_router(work_api)
 api.include_router(api_claims)
 

@@ -1,6 +1,7 @@
 "use strict";
 
 const glyphs = {
+  inquiries: 'M3 4h18v13H9l-5 4v-4H3z M7 9h10M7 13h6',
   dashboard: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   registry: 'M2 7V5a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z M2 10h20',
   tasks: 'M9 5H5v16h14V5h-4 M9 3h6v4H9z M8.5 14l2.5 2.5 5-6',
@@ -20,7 +21,7 @@ function icon(key) {
   return '<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + glyphs[key] + '"/></svg>';
 }
 const workspaceLabels = {
-  dashboard: "Рабочий стол", registry: "Реестр дел", tasks: "Мои задачи",
+  inquiries: "Справочная очередь", dashboard: "Рабочий стол", registry: "Реестр дел", tasks: "Мои задачи",
   approvals: "Согласования", documents: "Документы", payments: "Платежи",
   portfolio: "Отчётность", admin: "Пользователи", case: "Карточка дела",
 };
@@ -36,7 +37,7 @@ const viewTitle = k => k === "tasks" && is("manager") ? "Задачи отдел
 
 function shell() {
   const links = is("admin") ? ["admin"] : [
-    "dashboard", "registry", "tasks",
+    "dashboard", "registry", "tasks", ...(is("intake","manager") ? ["inquiries"] : []),
     ...(is("adjuster", "manager", "control") ? ["approvals"] : []),
     "documents", ...(is("finance", "control", "manager") ? ["payments", "portfolio"] : [])
   ];
@@ -182,4 +183,29 @@ function distribution(data) {
       esc(x.status) + '"><span><svg width="9" height="9"><circle r="4" cx="4.5" cy="4.5" fill="' +
       colors[i % colors.length] + '"/></svg>' + esc(x.status) + '</span><strong>' + x.count +
       '</strong></button>').join("") + '<p class="scope-note">В пределах роли и подразделения</p></section>';
+}
+
+async function renderInquiries() {
+  const page = $(".page");
+  const filters = workFilters.inquiries ||= {q:"",page:1};
+  const query = new URLSearchParams(filters);
+  try {
+    const data = await api("/inquiries?" + query);
+    if (!page.isConnected || screen !== "inquiries" || query.toString() !== new URLSearchParams(workFilters.inquiries).toString()) return;
+    const pages = Math.ceil(data.total/10);
+    page.innerHTML = '<div class="section-head"><div><h1>Справочная очередь</h1>' +
+      '<p>Обращения вне имущественного страхования. Дело и резерв не создаются.</p></div></div>' +
+      (is("intake") ? box("Новое обращение", form("inquiry", grid(input("text","Исходный текст") +
+        input("external","Ключ сообщения",crypto.randomUUID?.() || String(Date.now()))), "Принять обращение")) : "") +
+      box("Поиск по обращениям",form("find_inquiry", input("q","Номер, ключ или текст",filters.q,"search",false),"Найти") +
+        '<p>Найдено записей · ' + data.total + '</p>') +
+      data.items.map(x=>box(x.id + " · " + (x.resolved ? "Завершено" : "На рассмотрении"),
+        info({"Текст":x.text,"Принято":date(x.registered),"Оператор":x.actor,"Ключ":x.external,"Решение":x.resolution,
+              "Руководитель":x.resolver,"Завершено":date(x.resolved)}) +
+        (!x.resolved && is("manager") ? form("answer_inquiry",hidden("ref",x.id)+reason(),"Завершить обращение") : ""))).join("") +
+      (filters.page > 1 ? btn("inquiry-page","Назад",filters.page-1) : "") +
+      (filters.page < pages ? btn("inquiry-page","Далее",filters.page+1) : "");
+  } catch(e) {
+    if (page.isConnected) toast(e.message,true);
+  }
 }

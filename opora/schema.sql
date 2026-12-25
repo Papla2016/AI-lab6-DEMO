@@ -126,3 +126,14 @@ CREATE TABLE IF NOT EXISTS visits(
 CREATE UNIQUE INDEX IF NOT EXISTS active_visit ON visits(cid) WHERE ended IS NULL;
 
 CREATE TABLE IF NOT EXISTS route_history(calc INTEGER PRIMARY KEY REFERENCES decisions, body TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS deliveries(
+ id INTEGER PRIMARY KEY, cid TEXT NOT NULL REFERENCES cases, source TEXT NOT NULL,
+ external TEXT NOT NULL, actor TEXT NOT NULL REFERENCES users, at TEXT NOT NULL,
+ raw TEXT NOT NULL, normalized TEXT NOT NULL, body TEXT NOT NULL, result TEXT NOT NULL,
+ reviewer TEXT REFERENCES users, reviewed TEXT, choice TEXT, reason TEXT);
+CREATE INDEX IF NOT EXISTS deliveries_case ON deliveries(cid,id);
+CREATE TABLE IF NOT EXISTS inquiries(
+ id TEXT PRIMARY KEY,dept TEXT NOT NULL, external TEXT NOT NULL,actor TEXT NOT NULL REFERENCES users,
+ registered TEXT NOT NULL,text TEXT NOT NULL, resolution TEXT, resolver TEXT REFERENCES users,
+ resolved TEXT, UNIQUE(dept,external));

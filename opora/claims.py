@@ -1,6 +1,5 @@
 import hashlib
 import json
-import secrets
 import unicodedata
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -73,49 +72,6 @@ def editable(db, c):
     check(
         not d or d["verdict"] not in ("approved","declined"), "Уже утверждено. Требуется отдельный этап"
     )
-
-
-@api_claims.post("/cases")
-def register(p: dict, r: Request):
-    with tx(r) as db:
-        u = user(db, r)
-        allow(u, "intake")
-        contact = field(p, "contact", 120)
-        description = field(p, "description")
-        received = day(p.get("received"))
-        start = day(p["start"]) if p.get("start") else None
-        end = day(p["end"]) if p.get("end") else start
-        check(not end or start and end >= start, "Проверьте интервал события")
-        ext = field(p, "external", 80)
-        source = "operator"
-        data = [contact, " ".join(description.split()), received, start, end]
-        raw = hashlib.sha256(encode(p).encode()).hexdigest()
-        h = hashlib.sha256(encode(data).encode()).hexdigest()
-        old = row(db, "SELECT * FROM inbound WHERE source=? AND ext=?", source, ext)
-        if old:
-            if old["hash"] == h:
-                return {"id": old["cid"], "duplicate": True}
-            audit(
-                db,
-                u["login"],
-                old["cid"],
-                "Конфликт источника",
-                old["raw"] + " / " + raw,
-                "Конфликт",
-            )
-            db.commit()
-            raise HTTPException(
-                409, "Изменилось содержание сообщения. Дело сохранено без замены"
-            )
-        cid = "CL" + secrets.token_hex(4).upper()
-        db.execute(
-            """INSERT INTO cases(id,dept,event,contact,description,received,event_from,event_to,owner,created)
-                    VALUES(?,?,?,?,?,?,?,?,?,?)""",
-            (cid, u["dept"], "E-" + cid, *data, "adjuster", now()),
-        )
-        db.execute("INSERT INTO inbound VALUES(?,?,?,?,?)", (source, ext, h, raw, cid))
-        audit(db, u["login"], cid, "Регистрация", source + " · " + ext)
-        return {"id": cid}
 
 
 def contract_mock(c, key):

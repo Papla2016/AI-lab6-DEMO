@@ -257,7 +257,8 @@ function render() {
     return;
   }
   if (screen !== "case") {
-    if (workHints[screen]) renderWorkList(screen);
+    if (screen === "inquiries") renderInquiries();
+    else if (workHints[screen]) renderWorkList(screen);
     else renderWorkspace();
     return;
   }
@@ -268,7 +269,9 @@ function render() {
       form(
         "register",
         grid(
-          input("contact", "Контакт", "new@example.invalid") +
+          select("source", "Канал", ["Оператор","Реестр"]) +
+            input("contact", "Контакт", "new@example.invalid") +
+            input("amount", "Заявленный ущерб, ₽", "", "number", false) +
             input("description", "Описание повреждения") +
             input("received", "Поступило", today(), "date") +
             input("start", "Начало события", "", "date", false) +
@@ -449,6 +452,22 @@ function overview() {
       }[c.status],
     }),
   );
+  if (c.matches?.length) html += box("Возможные совпадения", "<p>Сверьте контакт и обстоятельства. Дела не объединяются автоматически.</p>" +
+    c.matches.map(m=>'<div class="line">' + btn("pick",m.id,m.id) + " · " + esc(m.received) + " · " +
+      esc(m.description) + '</div>').join(""));
+  if (c.deliveries?.length) {
+    html += '<details class="box"' + (c.deliveries.some(d=>d.result==="Конфликт" && !d.reviewed) ? " open" : "") +
+      '><summary>Входящие сообщения · ' + c.deliveries.length + '</summary>' +
+      c.deliveries.slice().reverse().map(d=>'<div class="line"><b>' + esc(d.source + " · " + d.external + " · " + d.result) +
+        '</b>' + info({"Дата":date(d.at),"Описание":d.body.description,"Контакт":d.body.contact,
+           "Ущерб со слов заявителя":rub(d.body.amount),"Результат разбора":d.choice ?
+           d.choice + " · " + d.reviewer + " · " + d.reason : null}) +
+        '<small>SHA-256 · ' + esc(d.raw) + '<br>После нормализации · ' + esc(d.normalized) + '</small>' +
+        (is("manager") && d.result==="Конфликт" && !d.reviewed ?
+          form("review_delivery",hidden("id",d.id) + grid(select("choice","Действие",
+           [["Сохранить","Оставить данные дела"],["Изменить","Применить контакт и описание до проверки договора"]]) + reason()),
+           "Завершить проверку") : "") + '</div>').join("") + '</details>';
+  }
   if (!c.calcs) return html;
   if (c.tasks.some((t) => !t.resolution))
     html +=
@@ -1229,6 +1248,10 @@ root.addEventListener("click", async (e) => {
       };
       renderWorkspace();
     }
+    if (a === "inquiry-page") {
+      workFilters.inquiries.page = Number(k);
+      renderInquiries();
+    }
     if (a === "work-page") {
       workFilters[screen].page = Number(k);
       renderWorkList(screen);
@@ -1271,6 +1294,18 @@ root.addEventListener("submit", async (e) => {
     if (op === "login") {
       await api("/login", data);
       await start();
+      return;
+    }
+    if (op === "find_inquiry") {
+      workFilters.inquiries = {q:data.q || "",page:1};
+      await renderInquiries();
+      return;
+    }
+    if (op === "inquiry" || op === "answer_inquiry") {
+      const result = await api("/inquiries" + (data.ref ? "/" + encodeURIComponent(data.ref) : ""),data);
+      toast("Справочная очередь · " + result.id);
+      if (op === "inquiry") workFilters.inquiries={q:result.id,page:1};
+      await renderInquiries();
       return;
     }
     if (op === "register") {

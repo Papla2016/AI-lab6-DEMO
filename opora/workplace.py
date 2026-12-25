@@ -119,6 +119,10 @@ SOURCES = {
         FROM scope c JOIN work_items w ON w.cid=c.id JOIN users u ON u.login=w.assignee
         WHERE :role='manager' OR w.assignee=:actor
         UNION ALL
+        SELECT d.cid,c.description,d.id,'Разобрать конфликт сообщения','manager',NULL,d.at,'Обзор','Разбор'
+        FROM scope c JOIN deliveries d ON d.cid=c.id
+        WHERE :role='manager' AND d.result='Конфликт' AND d.reviewed IS NULL
+        UNION ALL
         SELECT t.cid,c.description,t.id,t.title,t.assignee,NULL,t.created,'Финансы','Разбор'
         FROM scope c JOIN tasks t ON t.cid=c.id
         WHERE t.resolution IS NULL AND :role IN ('manager','finance') AND t.assignee='finance'
