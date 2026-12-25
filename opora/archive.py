@@ -43,6 +43,14 @@ def archive(cid: str, r: Request):
         data = summary(c, u)
         for reader in readers:
             reader(db, u, c, data)
+        allowed = {
+            "id", "description", "property", "status", "stage", "rev", "owner", "expert",
+            "event", "received", "event_from", "event_to", "contact", "sample", "deductible",
+            "files", "participants", "amendments", "policy", "acts", "calcs", "rights",
+            "bills", "balances", "ledger", "orders", "closings", "reviews", "letters",
+            "allocations", "messages", "disputes", "revocations", "recoveries", "receipts", "reports",
+        }
+        data = {field: value for field, value in data.items() if field in allowed}
         data["excluded"] = [
             "Банковские реквизиты",
             "Ключи обмена",

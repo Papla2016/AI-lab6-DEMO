@@ -477,7 +477,7 @@ button:disabled {
     padding: 15px;
   }
   .top .tag {
-    display: none;
+    display: inline-flex;
   }
   .top {
     gap: 5px;

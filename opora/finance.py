@@ -383,7 +383,7 @@ def send(db, u, c, p):
     )
     if o["allocation"]:
         change(db, c, status="Оплата")
-    return {"key": o["op"], "note": "MOCK · " + o["op"]}
+    return {"key": o["op"], "note": f"MOCK · распоряжение №{o['id']}"}
 
 
 def dispute(db, c, oid, reason):
@@ -535,8 +535,19 @@ def financial(db, u, c, out):
         cid,
         cid,
     )
-    for table in ("balances", "ledger", "orders", "closings", "reviews", "letters"):
-        out[table] = rows(db, f"SELECT * FROM {table} WHERE cid=? ORDER BY rowid", cid)
+    fields = {
+        "balances": "cid,component,value",
+        "ledger": "id,cid,stage,component,kind,amount,before,after,actor,reason,effective,registered",
+        "orders": ("id,cid,stage,allocation,component,amount,recipient,creator,verifier,"
+                   "previous,version,state,reason,at,sent,paid"),
+        "closings": "cid,stage,at,actor,conclusion,paid",
+        "reviews": "id,cid,stage,actor,at,question,reviewer,file,representative,expires",
+        "letters": "id,cid,stage,actor,at,address,body,kind",
+    }
+    if u["role"] == "finance":
+        fields["orders"] += ",account"
+    for table, columns in fields.items():
+        out[table] = rows(db, f"SELECT {columns} FROM {table} WHERE cid=? ORDER BY rowid", cid)
     out["allocations"] = rows(
         db,
         "SELECT * FROM allocations WHERE calc IN (SELECT id FROM calculations WHERE cid=? AND stage=?)",
@@ -545,14 +556,10 @@ def financial(db, u, c, out):
     )
     out["messages"] = rows(
         db,
-        "SELECT * FROM messages WHERE oid IN (SELECT id FROM orders WHERE cid=?)",
+        "SELECT id,reference,oid,result,at FROM messages WHERE oid IN (SELECT id FROM orders WHERE cid=?)",
         cid,
     )
-    if u["role"] != "finance":
-        for o in out["orders"]:
-            del o["account"]
-            del o["op"]
-    elif out["orders"]:
+    if u["role"] == "finance" and out["orders"]:
         audit(db, u["login"], cid, "Просмотр учебных реквизитов")
 
 

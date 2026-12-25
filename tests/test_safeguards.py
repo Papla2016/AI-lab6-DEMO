@@ -187,3 +187,32 @@ class Safeguards(unittest.TestCase):
         (w.home / "files" / w.detail()["files"][0]["sha"]).write_bytes(b"bad")
         w.do("send", 503, id=x)
         self.assertEqual(w.detail()["orders"][0]["state"], "Готово")
+
+    def test_control_projection_and_zip(self):
+        import json
+        import zipfile
+        import io
+        w = self.w
+        w.approved()
+        x = w.issue(70000)
+        key = w.send(x)
+        w.pay(x, 70000)
+        for role in ["control", "manager", "adjuster"]:
+            w.login(role)
+            with zipfile.ZipFile(io.BytesIO(w.client.get("/api/archive/" + w.cid).content)) as z:
+                manifest = json.loads(z.read("manifest.json"))
+            for name, view in [("archive", manifest), ("detail", w.detail())]:
+                with self.subTest(role=role, projection=name):
+                    self.assertTrue(view["ledger"])
+                    self.assertEqual(view["orders"][0]["amount"], 7000000)
+                    data = json.dumps(view)
+                    for secret in [key, "TEST-A", '"account":', '"payload":', '"op":', '"operation":', '"csrf":']:
+                        self.assertFalse(secret in data, "Выдано служебное поле")
+
+    def test_report_does_not_invalidate_case(self):
+        w = self.w
+        w.login("control")
+        version = w.detail()["rev"]
+        w.do("report", cutoff="2027-03-31", mode="Известно тогда")
+        self.assertEqual(w.detail()["rev"], version)
+        self.assertEqual(len(w.detail()["reports"]), 1)

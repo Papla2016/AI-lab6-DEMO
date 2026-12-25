@@ -167,7 +167,9 @@ const btn = (action, text, key = "", cls = "light") =>
 const is = (...a) => a.includes(me.role);
 const mine = () => is("adjuster") && me.login === c.owner;
 function signIn() {
-  me = null;
+  requestId++;
+  me = c = cid = null;
+  cases = [];
   root.innerHTML =
     '<div class="welcome"><div class="entry"><div class="intro">' +
     brand +
@@ -185,8 +187,9 @@ function signIn() {
 }
 async function start() {
   me = await api("/me");
-  cid = sessionStorage.getItem("cid");
-  screen = cid ? "case" : "dashboard";
+  cid = null;
+  c = null;
+  screen = "dashboard";
   registryState = { q: "", status: "", sort: "newest", page: 1 };
   tab = "Обзор";
   query = "";
@@ -195,6 +198,10 @@ async function start() {
 let requestId = 0;
 async function refresh() {
   const request = ++requestId;
+  if (screen !== "case") {
+    render();
+    return;
+  }
   const items = await api("/cases");
   if (cid && items.length === 100 && !items.some((x) => x.id === cid)) {
     try {
@@ -204,13 +211,13 @@ async function refresh() {
     }
   }
   if (request !== requestId) return;
-  const target = items.some((x) => x.id === cid) ? cid : items.at(-1)?.id;
+  const target = items.some((x) => x.id === cid) ? cid : null;
   const record = target ? await api("/cases/" + target) : null;
   if (request !== requestId || !me) return;
   cases = items;
   cid = target;
   c = record;
-  if (cid) sessionStorage.setItem("cid", cid);
+
   render();
 }
 function list() {
@@ -1203,8 +1210,10 @@ root.addEventListener("click", async (e) => {
     }
     if (a === "workspace") {
       screen = k;
-      if (k === "case") tab = "Обзор";
-      render();
+      if (k === "case") {
+        tab = "Обзор";
+        await refresh();
+      } else render();
     }
     if (a === "status-filter") {
       registryState = { q: "", status: k, sort: "newest", page: 1 };

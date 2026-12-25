@@ -14,6 +14,7 @@ for i in {1..50}; do
     sleep .2
 done
 kill -0 "$pid"
+python3 -m checks.workspace
 python3 -u checks/browser.py
 python3 -m opora.archive backup "$OPORA_HOME" "$OPORA_HOME/copy"
 python3 -m opora.archive restore "$OPORA_HOME/copy" "$OPORA_HOME/restored"

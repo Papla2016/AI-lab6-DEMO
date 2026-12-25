@@ -1,0 +1,28 @@
+"""Workplace checks on isolated synthetic data, started by run_browser.sh."""
+import os
+from playwright.sync_api import sync_playwright, expect
+
+
+def verify():
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
+        page = browser.new_page(viewport={"width": 1440, "height": 920})
+        page.set_default_timeout(5000)
+        calls, errors = [], []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.on("request", lambda r: calls.append(r.url) if "/api/cases/" in r.url else None)
+        page.goto(os.environ["OPORA_URL"])
+        page.select_option("[name=login]", "finance")
+        page.fill("[name=password]", "demo17")
+        page.get_by_role("button", name="Войти").click()
+        expect(page.locator(".dashboard-metric")).to_have_count(4)
+        page.set_viewport_size({"width": 390, "height": 844})
+        if calls or not page.locator(".tag").is_visible():
+            raise AssertionError((calls, "MOCK visible", page.locator(".tag").is_visible()))
+        assert not errors, errors
+        browser.close()
+        print("Workspace privacy and mobile MOCK OK")
+
+
+if __name__ == "__main__":
+    verify()

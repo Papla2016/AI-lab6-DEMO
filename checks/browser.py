@@ -24,6 +24,10 @@ with sync_playwright() as pw:
         page.fill("input[name=password]", os.getenv("OPORA_PASSWORD", "demo17"))
         button("Войти")
         page.wait_for_selector(".bar")
+        if "cid" in globals():
+            button("Реестр дел")
+            button(cid)
+            expect(page.get_by_role("heading", name=cid, exact=True)).to_be_visible()
 
     def send(op, index=0, status=200, **fields):
         form = page.locator(f'form[data-op="{op}"]').nth(index)

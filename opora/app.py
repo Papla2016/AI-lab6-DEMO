@@ -211,7 +211,9 @@ def detail(cid: str, r: Request):
             reader(db, u, c, out)
         if u["role"] not in ("expert", "intake"):
             out["audit"] = rows(
-                db, "SELECT * FROM audit WHERE cid=? ORDER BY seq DESC", cid
+                db, """SELECT seq,at,actor,cid,action,result,
+                   CASE WHEN action='send' AND detail LIKE 'MOCK · %' THEN 'Отправка MOCK'
+                        ELSE detail END AS detail FROM audit WHERE cid=? ORDER BY seq DESC""", cid
             )
             out["tasks"] = rows(
                 db, "SELECT * FROM tasks WHERE cid=? ORDER BY id DESC", cid
@@ -268,7 +270,8 @@ def command(cid: str, op: str, p: dict, r: Request):
                 verified_files(
                     db, c, r.app.state.home, latest(db, "calculations", c)["id"]
                 )
-            db.execute("UPDATE cases SET rev=rev+1 WHERE id=?", (cid,))
+            if op != "report":
+                db.execute("UPDATE cases SET rev=rev+1 WHERE id=?", (cid,))
             audit(db, actor, cid, op, result.get("note", ""))
             return result
     except HTTPException as e:
