@@ -643,6 +643,8 @@ function overview() {
   return html;
 }
 function files() {
+  const versions = c.files.filter(f => !f.sealed && !f.successor && f.stage === c.stage);
+  const canEdit = c.status !== "Закрыто" && (is("expert", "intake") || mine());
   return box(
     "Материалы",
     c.files
@@ -652,7 +654,9 @@ function files() {
           f.id +
           '">' +
           esc(f.name) +
-          "</a> · " +
+          "</a> · №" + f.id + " · версия " + f.version +
+          (f.successor ? " · заменён №" + f.successor : f.sealed ? " · в решении" : " · актуальная") +
+          (f.previous ? "<br>Вместо №" + f.previous + " · " + esc(f.reason) : "") + " · " +
           esc(f.actor) +
           " · " +
           date(f.at) +
@@ -667,7 +671,11 @@ function files() {
             '<p>TXT, PDF, PNG · до 30 файлов, до 80 МБ каждый</p><input type="file" name="files" multiple required>',
             "Принять материалы",
           )
-        : ""),
+        : "") +
+      (canEdit && versions.length ? "<details><summary>Добавить новую версию</summary>" +
+        form("revision", grid(select("previous", "Заменяемый документ", versions.map(f =>
+            [f.id, "№" + f.id + " · " + f.name + " · v" + f.version])) + reason()) +
+            '<input type="file" name="files" required>', "Сохранить версию") + "</details>" : ""),
   );
 }
 function acts() {
@@ -683,9 +691,7 @@ function acts() {
             input("cause", "Вероятная причина"),
         ) +
           '<div id="items">' +
-          actLine("Потолок", 1, 180000) +
-          actLine("Встроенный шкаф", 1, 80000, true) +
-          actLine("Обогреватель", 1, 12000, true) +
+          actLine() +
           "</div>" +
           btn("add", "+ Позиция") +
           " ",
@@ -1221,9 +1227,9 @@ root.addEventListener("submit", async (e) => {
       screen = "case";
       cid = (await api("/cases", data)).id;
       tab = "Обзор";
-    } else if (op === "upload") {
+    } else if (op === "upload" || op === "revision") {
       const out = await api("/upload/" + f.dataset.case, fd);
-      toast(out.map((x) => x.name + " · " + x.result).join(", "));
+      toast(out.map((x) => x.name + " · " + x.result).join(", "), out.some(x => x.result !== "Принят"));
     } else {
       if (data.id) data.id = +data.id;
       if (data.act) data.act = +data.act;

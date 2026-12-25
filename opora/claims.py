@@ -5,7 +5,7 @@ import unicodedata
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from .core import (
@@ -305,7 +305,7 @@ def previous_positions(db, c):
 def check_supplement(db, c, items):
     used = previous_positions(db, c)
     review = row(db, "SELECT file FROM reviews WHERE cid=? AND stage=?", c["id"], c["stage"])
-    for item in items:
+    for index, item in enumerate(items, 1):
         if not item["included"]:
             continue
         key = position_key(item)
@@ -313,11 +313,11 @@ def check_supplement(db, c, items):
         check(key not in used,
               f"Позиция «{item['name']}» уже учтена (акт/строка {used.get(key)}). "
               "Исключите её из доплаты и укажите основание сравнения.")
+        used[key] = item.get('source') or f'текущий/{index}'
         if c["stage"] == 1:
             continue
         check(review and item.get("review_file") == review["file"],
               "Требуется новый расчёт со сверкой доказательств")
-        used[key] = item["source"]
 
 
 @action("calculate", "adjuster")
@@ -410,8 +410,12 @@ def evidence(db, u, c, out):
     cid = c["id"]
     out["files"] = rows(
         db,
-        "SELECT * FROM files WHERE cid=?"
-        + (" AND actor=? AND stage=?" if u["role"] == "expert" else ""),
+        """SELECT f.*, coalesce(v.version,1) AS version, v.previous, v.reason,
+             next.id AS successor, EXISTS(SELECT 1 FROM attachments_checked WHERE document=f.id) AS sealed
+             FROM files f LEFT JOIN file_versions v ON v.id=f.id
+             LEFT JOIN file_versions next ON next.previous=f.id WHERE f.cid=?"""
+        + (" AND f.actor=? AND f.stage=?" if u["role"] == "expert" else "")
+        + " ORDER BY f.id",
         *([cid, u["login"], c["stage"]] if u["role"] == "expert" else [cid]),
     )
     if u["role"] in ("expert", "intake"):
@@ -447,7 +451,7 @@ def evidence(db, u, c, out):
 
 
 @api_claims.post("/upload/{cid}")
-def upload(cid: str, r: Request, files: list[UploadFile]):
+def upload(cid: str, r: Request, files: list[UploadFile], previous: int | None = Form(None), reason: str = Form('')):
     check(1 <= len(files) <= 30, "Не более 30 файлов")
     result = []
     with tx(r) as db:
@@ -460,6 +464,18 @@ def upload(cid: str, r: Request, files: list[UploadFile]):
             c["status"] != "Закрыто" or u["role"] == "intake",
             "Материал после закрытия принимает оператор",
         )
+        if previous is not None:
+            check(len(files) == 1, "Выберите один файл для новой версии")
+            reason = field({"reason": reason}, "reason")
+            prev = row(db, """SELECT f.*,coalesce(v.version,1) AS version FROM files f
+                             LEFT JOIN file_versions v ON v.id=f.id WHERE f.id=? AND f.cid=?""", previous,cid)
+            check(prev and (u["role"] != "expert" or prev["actor"] == u["login"] and prev["stage"] == c["stage"]),
+                  "Недоступный документ",403)
+            check(not row(db,"SELECT 1 FROM file_versions WHERE previous=?", previous),
+                  "Версия устарела. Обновите список материалов",409)
+            check(not row(db,"SELECT 1 FROM attachments_checked WHERE document=?", previous)
+                  and c["status"] != "Закрыто" and prev["stage"] == c["stage"],
+                  "Версия закреплена. Приложите отдельный материал для пересмотра",409)
         for f in files:
             name = Path(f.filename or "").name[:180]
             state = "Повреждён или формат не поддерживается"
@@ -491,11 +507,20 @@ def upload(cid: str, r: Request, files: list[UploadFile]):
                         state = "Повтор"
                     else:
                         if not path.exists():
-                            path.write_bytes(data)
-                        db.execute(
+                            from tempfile import NamedTemporaryFile
+                            with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+                                tmp.write(data)
+                            Path(tmp.name).replace(path)
+                        else:
+                            verify_material(r.app.state.home, {"sha":sha, "id":name})
+                        fid = db.execute(
                             "INSERT INTO files(cid,name,sha,kind,actor,at,stage) VALUES(?,?,?,?,?,?,?)",
                             (cid, name, sha, ext, u["login"], now(), c["stage"]),
-                        )
+                        ).lastrowid
+                        if previous is not None:
+                            db.execute("INSERT INTO file_versions VALUES(?,?,?,?)",
+                                       (fid, previous, prev["version"] + 1, reason))
+                            audit(db,u["login"],cid,"Новая версия документа",f"№{previous} → №{fid} · {reason}")
                         state = "Принят"
             result.append({"name": name, "result": state})
         audit(db, u["login"], cid, "Материалы", encode(result))
@@ -518,7 +543,7 @@ def download(fid: int, r: Request):
             403,
         )
         path = r.app.state.home / "files" / f["sha"]
-        check(path.is_file(), "Хранилище недоступно", 503)
+        verify_material(r.app.state.home, f)
         audit(db, u["login"], f["cid"], "Выдача файла", str(fid))
         return FileResponse(
             path, filename=f["name"], media_type="application/octet-stream"
@@ -594,7 +619,8 @@ def verify_material(home, f):
 
 def verified_files(db, c, home, calc):
     """The demo requires all evidence on file at approval to be readable."""
-    documents = rows(db, "SELECT * FROM files WHERE cid=?", c["id"])
+    documents = rows(db, """SELECT * FROM files f WHERE cid=?
+                     AND NOT EXISTS(SELECT 1 FROM file_versions v WHERE v.previous=f.id) ORDER BY id""", c["id"])
     check(documents, "Приложите подтверждающие материалы до утверждения")
     for f in documents:
         verify_material(home, f)

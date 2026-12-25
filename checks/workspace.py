@@ -54,6 +54,21 @@ def verify():
         expect(page.get_by_text("Документы сверены", exact=True)).to_be_visible()
         click("Документы")
         expect(page.get_by_role("heading", name="Документы")).to_be_visible()
+        login("intake")
+        click("Реестр дел")
+        click("CL17004")
+        click("Материалы")
+        for version in (1, 2):
+            if version == 2:
+                page.get_by_text("Добавить новую версию", exact=True).click()
+                page.fill('form[data-op=revision] [name=reason]', "Заверенная копия")
+            op = "upload" if version == 1 else "revision"
+            page.locator(f'form[data-op={op}] [name=files]').set_input_files(
+                {"name": "report.txt", "mimeType": "text/plain", "buffer": str(version).encode()}
+            )
+            click("Принять материалы" if version == 1 else "Сохранить версию")
+            expect(page.locator("a",has_text="report.txt")).to_have_count(version)
+        expect(page.get_by_text("Заверенная копия", exact=False)).to_be_visible()
         assert not errors, errors
         browser.close()
         print("Workspace privacy and mobile MOCK OK")

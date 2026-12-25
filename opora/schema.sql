@@ -101,3 +101,7 @@ CREATE TABLE IF NOT EXISTS exposure(
  calc INTEGER PRIMARY KEY REFERENCES calculations, number TEXT NOT NULL, prior_gross INTEGER NOT NULL,
  committed INTEGER NOT NULL, ceiling INTEGER NOT NULL, remaining_fee INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS file_versions(
+ id INTEGER PRIMARY KEY REFERENCES files, previous INTEGER NOT NULL UNIQUE REFERENCES files,
+ version INTEGER NOT NULL CHECK(version>1), reason TEXT NOT NULL, CHECK(id>previous));

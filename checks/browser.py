@@ -77,6 +77,17 @@ with sync_playwright() as pw:
     send("assign", reason="Залив")
     login("expert")
     button("Осмотр")
+    for _ in range(2):
+        button("+ Позиция")
+    for i, (name, price, obj) in enumerate([
+        ("Потолок", 180000, "Помещение"),
+        ("Встроенный шкаф", 80000, "Имущество"),
+        ("Обогреватель", 12000, "Имущество"),
+    ]):
+        item = page.locator("#items .item").nth(i)
+        item.locator("[name=name]").fill(name)
+        item.locator("[name=object]").select_option(obj)
+        item.locator("[name=price]").fill(str(price))
     send("act", visit="2027-03-16", facts="Вода", statement="Протечка", cause="Стояк")
 
     def calc(price):
@@ -175,12 +186,13 @@ with sync_playwright() as pw:
         {"name": "evidence.txt", "mimeType": "text/plain", "buffer": b"evidence"}
     )
     send("upload")
+    evidence_id = page.get_by_role("link", name="evidence.txt", exact=True).get_attribute("href").split("/")[-1]
     button("Обращения")
     send("dispute", question="Цена отделки")
     login("manager")
     send(
         "reopen",
-        file="2",
+        file=evidence_id,
         reason="Новая позиция",
         representative="rep@example.invalid",
         expires="2037-01-01",
@@ -192,6 +204,8 @@ with sync_playwright() as pw:
     send("assign", reason="Повторный осмотр")
     login("expert")
     button("Осмотр")
+    for _ in range(2):
+        button("+ Позиция")
     for _ in range(2):
         page.get_by_text("Убрать").last.click()
     send(
@@ -255,6 +269,7 @@ with sync_playwright() as pw:
             and manifest["calcs"][-1]["author"] == "reviewer"
         )
         evidence = next(f for f in manifest["files"] if f["name"] == "evidence.txt")
+        assert str(evidence["id"]) == evidence_id
         assert z.read("files/" + evidence["sha"]) == b"evidence"
         assert z.read("files/" + manifest["files"][0]["sha"]) == b"rights"
         assert all("account" not in x for x in manifest["orders"])
