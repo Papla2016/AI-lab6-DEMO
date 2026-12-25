@@ -60,3 +60,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS active_right ON payee_rights(calc,participant)
 CREATE TABLE IF NOT EXISTS allocation_rights(
  allocation INTEGER PRIMARY KEY REFERENCES allocations, entitlement INTEGER NOT NULL UNIQUE REFERENCES payee_rights
 );
+CREATE TABLE IF NOT EXISTS work_items(
+ id INTEGER PRIMARY KEY, cid TEXT NOT NULL REFERENCES cases, title TEXT NOT NULL,
+ assignee TEXT NOT NULL REFERENCES users, due TEXT NOT NULL, creator TEXT NOT NULL REFERENCES users,
+ created TEXT NOT NULL, resolution TEXT, completed TEXT, completed_by TEXT REFERENCES users
+);
+CREATE INDEX IF NOT EXISTS work_case ON work_items(cid,completed);
+CREATE INDEX IF NOT EXISTS orders_case ON orders(cid,stage);
+CREATE INDEX IF NOT EXISTS calc_case ON calculations(cid,stage);
+CREATE INDEX IF NOT EXISTS receipts_case ON receipts(cid);
+CREATE INDEX IF NOT EXISTS case_scope ON cases(dept,status);
+CREATE INDEX IF NOT EXISTS case_time ON cases(dept,received);

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from . import finance, review  # noqa: F401 — register action handlers
 from .archive import api_archive
+from .workplace import work_api
 from .claims import api_claims, latest, verified_files, verify_material
 from .core import (
     ROLES,
@@ -31,6 +32,7 @@ from .core import (
 
 api = APIRouter(prefix="/api")
 api.include_router(api_archive)
+api.include_router(work_api)
 api.include_router(api_claims)
 
 
@@ -234,7 +236,7 @@ def command(cid: str, op: str, p: dict, r: Request):
             check(op in actions, "Неизвестная операция", 404)
             fn, roles, closed = actions[op]
             allow(u, *roles)
-            if u["role"] == "adjuster":
+            if u["role"] == "adjuster" and op != "complete":
                 check(c["owner"] == actor, "Дело назначено другому урегулировщику", 403)
             if op == "order":
                 header = r.headers.get("Idempotency-Key")

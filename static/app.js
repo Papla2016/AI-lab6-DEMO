@@ -23,7 +23,6 @@ let me,
   cid,
   tab = "Обзор",
   cases = [],
-  query = "",
   timer;
 let screen = "dashboard";
 let registryState = { q: "", status: "", sort: "newest", page: 1 };
@@ -81,7 +80,7 @@ const grid = (x) => '<div class="grid">' + x + "</div>";
 const info = (data) =>
   '<div class="fields">' +
   Object.entries(data)
-    .map(([k, v]) => "<div><small>" + esc(k) + "</small>" + esc(v) + "</div>")
+    .map(([k, v]) => "<div><small>" + esc(k) + "</small><span>" + esc(v) + "</span></div>")
     .join("") +
   "</div>";
 const table = (heads, rows) =>
@@ -190,9 +189,9 @@ async function start() {
   cid = null;
   c = null;
   screen = "dashboard";
+  workFilters = {};
   registryState = { q: "", status: "", sort: "newest", page: 1 };
   tab = "Обзор";
-  query = "";
   await refresh();
 }
 let requestId = 0;
@@ -220,34 +219,6 @@ async function refresh() {
 
   render();
 }
-function list() {
-  const visible = cases.filter((x) =>
-    [x.id, x.description, x.contact, x.property, x.status]
-      .join(" ")
-      .toLowerCase()
-      .includes(query.toLowerCase()),
-  );
-  return (
-    visible
-      .map(
-        (x) =>
-          '<button class="queue ' +
-          (x.id === cid ? "chosen" : "") +
-          '" data-action="pick" data-key="' +
-          esc(x.id) +
-          '"><b>' +
-          esc(x.id) +
-          "</b><span>" +
-          esc(x.description) +
-          "</span><small>" +
-          esc(x.status) +
-          " · " +
-          esc(x.received) +
-          "</small></button>",
-      )
-      .join("") || "<p>Нет доступных дел</p>"
-  );
-}
 function render() {
   const nav = is("intake")
     ? ["Обзор", "Материалы", "Обращения"]
@@ -263,31 +234,8 @@ function render() {
           "Срезы",
           "История",
         ];
-  root.innerHTML =
-    '<div class="bar"><div class="top"><div class="row">' +
-    brand +
-    '<span class="tag">Тестовый контур · MOCK</span></div><div class="row"><div class="user-identity"><b>' +
-    esc(roles[me.login]) +
-    "</b><br><small>" +
-    esc(me.login) +
-    " · " +
-    esc(me.dept) +
-    "</small></div>" +
-    btn("refresh", "Обновить") +
-    btn("logout", "Выйти") +
-    '</div></div></div><div class="product-shell"><nav class="workspace-nav" aria-label="Рабочее пространство"></nav><main class="page"></main></div>';
-  const navigation = is("admin")
-    ? [["admin", "Пользователи"]]
-    : [["dashboard", "Рабочий стол"], ["registry", "Реестр дел"], ["case", "Карточка дела"]];
-  $(".workspace-nav").innerHTML =
-    '<div class="nav-caption">Рабочее пространство</div>' +
-    navigation.map(([key, name]) =>
-      '<button type="button" class="workspace-link ' +
-      (screen === key || (key === "admin" && is("admin")) ? "current" : "") +
-      '" data-action="workspace" data-key="' + key + '">' +
-      '<span class="nav-dot" aria-hidden="true"></span>' + esc(name) + '</button>'
-    ).join("") +
-    '<div class="nav-foot"><span class="connection-dot"></span> Синтетические данные</div>';
+  if (c?.work) nav.push("Задачи");
+  shell();
   if (is("admin")) {
     $(".page").innerHTML = box(
       "Доступ сотрудников",
@@ -309,19 +257,10 @@ function render() {
     return;
   }
   if (screen !== "case") {
-    renderWorkspace();
+    if (workHints[screen]) renderWorkList(screen);
+    else renderWorkspace();
     return;
   }
-  const sidebar =
-    '<div class="panel"><div class="toolbar"><h2>Дела · ' +
-    cases.length +
-    "</h2>" +
-    (is("intake") ? btn("new", "+ Принять") : "") +
-    '</div><input id="search" aria-label="Поиск" placeholder="Поиск по делам" value="' +
-    esc(query) +
-    '"><small>Enter — искать по всем делам</small><div id="list">' +
-    list() +
-    "</div></div>";
   let body = "<p>Нет назначенных дел. Обновите список после назначения.</p>";
   if (tab === "new")
     body = box(
@@ -397,33 +336,19 @@ function render() {
         История: historyView,
         Обращения: reviewPanel,
         Срезы: reports,
+        Задачи: assignments,
       }[tab]();
   }
   $(".page").innerHTML =
     '<div class="layout">' +
-    sidebar +
     '<div class="work">' +
     body +
     "</div></div>";
-  $("#search").onkeydown = async (e) => {
-    if (e.key !== "Enter") return;
-    const search = query;
-    try {
-      const items = await api("/cases?q=" + encodeURIComponent(search));
-      if (query === search && $("#list")) {
-        cases = items;
-        $("#list").innerHTML = list();
-      }
-    } catch (err) {
-      toast(err.message, true);
-    }
-  };
-  $("#search").oninput = (e) => {
-    query = e.target.value;
-    $("#list").innerHTML = list();
-  };
+
 }
 const statusColor = (value) => ({
+  Проведено: "done", Просрочено: "red", Выполнено: "done", Отказ: "red", Отправлено: "blue",
+  Проверка: "amber", Назначено: "blue", Принято: "blue", Покрытие: "done",
   Закрыто: "done", Утверждено: "done", Оплата: "blue", Согласование: "amber",
   Доработка: "red", Уточнение: "amber", Осмотр: "blue", Пересмотр: "blue",
 }[value] || "neutral");
@@ -435,7 +360,7 @@ function workspaceTable(items) {
     ["Номер дела", "Объект / событие", "Статус", "Дата приёма", "Ответственный"].map(h => '<th>' + h + '</th>').join("") +
     '</tr></thead><tbody>' + items.map(x =>
       '<tr><td>' + btn("pick", x.id, x.id, "case-link") + '</td><td><strong>' +
-      esc(x.description) + '</strong><small>' + esc(x.property) + '</small></td><td>' +
+      esc(x.description) + '</strong>' + (x.property ? '<small>' + esc(x.property) + '</small>' : '') + '</td><td>' +
       badge(x.status) + '</td><td class="nowrap">' + esc(x.received) + '</td><td>' +
       esc(x.owner) + '</td></tr>').join("") + '</tbody></table></div>';
 }
@@ -483,16 +408,13 @@ async function renderWorkspace() {
       ["Закрытые", closed, "Закрыто"],
     ];
     content.innerHTML = '<div class="dashboard-metrics">' +
-      metrics.map(([label, value, key]) => '<button class="dashboard-metric" data-action="status-filter" data-key="' +
-        esc(key) + '"><span>' + esc(label) + '</span><strong>' + value + '</strong><small>Открыть в реестре →</small></button>').join("") +
-      '</div><div class="dashboard-grid"><section class="box"><div class="toolbar"><h2>Последние обращения</h2>' +
+      metrics.map(([label, value, key], index) => '<button class="dashboard-metric" data-action="status-filter" data-key="' +
+        esc(key) + '"><span class="metric-icon">' + icon(["registry","documents","approvals","done"][index]) +
+        '</span><span>' + esc(label) + '</span><strong>' + value + '</strong>' +
+        icon("arrow") + '</button>').join("") +
+      '</div><div class="dashboard-grid"><section class="box latest"><div class="toolbar"><h2>Последние обращения</h2>' +
       btn("workspace", "Все дела", "registry", "light") + '</div>' + workspaceTable(data.items) +
-      '</section><section class="box distribution"><h2>Распределение по статусам</h2>' +
-      (data.statuses.length ? data.statuses.map(x => '<button class="status-row" data-action="status-filter" data-key="' +
-        esc(x.status) + '"><span>' + badge(x.status) + '</span><strong>' + x.count +
-        '</strong></button><progress max="' + Math.max(1, data.scope_total) + '" value="' +
-        x.count + '"></progress>').join("") : '<p>Нет доступных дел</p>') +
-      '<p class="scope-note">Показатели ограничены вашей ролью и подразделением.</p></section></div>';
+      '</section>' + distribution(data) + '</div>';
   } catch (err) {
     if (content.isConnected) content.innerHTML = '<div class="note">' + esc(err.message) + '</div>' + btn("workspace", "Повторить", mode);
   }
@@ -1197,10 +1119,9 @@ root.addEventListener("click", async (e) => {
   const { action: a, key: k } = b.dataset;
   try {
     if (a === "pick") {
-      query = "";
-      screen = "case";
+          screen = "case";
       cid = k;
-      tab = "Обзор";
+      tab = b.dataset.tab || "Обзор";
       await refresh();
     }
     if (a === "tab" || a === "new") {
@@ -1228,6 +1149,10 @@ root.addEventListener("click", async (e) => {
         page: 1,
       };
       renderWorkspace();
+    }
+    if (a === "work-page") {
+      workFilters[screen].page = Number(k);
+      renderWorkList(screen);
     }
     if (a === "registry-page") {
       registryState.page = Number(k);

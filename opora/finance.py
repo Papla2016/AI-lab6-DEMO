@@ -491,6 +491,7 @@ def close(db, u, c, p):
     )
     check(
         not c["expert"]
+        and not row(db, "SELECT 1 FROM work_items WHERE cid=? AND completed IS NULL", cid)
         and not row(db, "SELECT 1 FROM tasks WHERE cid=? AND resolution IS NULL", cid),
         "Остались открытые задачи",
     )

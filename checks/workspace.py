@@ -19,6 +19,41 @@ def verify():
         page.set_viewport_size({"width": 390, "height": 844})
         if calls or not page.locator(".tag").is_visible():
             raise AssertionError((calls, "MOCK visible", page.locator(".tag").is_visible()))
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_viewport_size({"width": 1440, "height": 920})
+
+        def click(text):
+            page.get_by_role("button", name=text, exact=True).first.click()
+
+        def login(login_name):
+            click("Выйти")
+            page.select_option("[name=login]", login_name)
+            page.fill("[name=password]", "demo17")
+            click("Войти")
+            expect(page.locator(".dashboard-metric")).to_have_count(4)
+
+        click("Платежи")
+        expect(page.get_by_role("heading", name="Платежи")).to_be_visible()
+        click("Отчётность")
+        expect(page.get_by_text("Резерв", exact=True).first).to_be_visible()
+        login("manager")
+        click("Реестр дел")
+        click("CL17004")
+        click("Задачи")
+        page.fill('[name=title]', "Сверить опись учебного пакета")
+        page.select_option('[name=assignee]', "reviewer")
+        page.fill('[name=due]', "2027-03-01")
+        click("Назначить задачу")
+        expect(page.get_by_text("Сверить опись учебного пакета", exact=True)).to_be_visible()
+        login("reviewer")
+        click("Мои задачи")
+        expect(page.get_by_text("Сверить опись учебного пакета", exact=True)).to_be_visible()
+        click("CL17004")
+        page.fill('form[data-op=complete] [name=reason]', "Документы сверены")
+        click("Завершить задачу")
+        expect(page.get_by_text("Документы сверены", exact=True)).to_be_visible()
+        click("Документы")
+        expect(page.get_by_role("heading", name="Документы")).to_be_visible()
         assert not errors, errors
         browser.close()
         print("Workspace privacy and mobile MOCK OK")
