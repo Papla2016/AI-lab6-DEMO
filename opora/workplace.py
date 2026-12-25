@@ -68,8 +68,14 @@ def complete(db, u, c, p):
 
 @reader
 def assignments(db, u, c, out):
+    if u["role"] == "expert":
+        out["visits"] = rows(db,"SELECT * FROM visits WHERE cid=? AND expert=? AND stage=? ORDER BY id",
+                      c["id"],u["login"],c["stage"])
+    elif u["role"] != "intake":
+        out["visits"] = rows(db,"SELECT * FROM visits WHERE cid=? ORDER BY id",c["id"])
     if u["role"] not in WORKERS:
         return
+    out["handover"] = rows(db,"SELECT * FROM handovers WHERE cid=? ORDER BY id",c["id"])
     out["work"] = rows(db, """SELECT * FROM work_items WHERE cid=?
       AND (?='manager' OR assignee=? OR creator=?) ORDER BY completed IS NOT NULL,due,id""",
                        c["id"], u["role"], u["login"], u["login"])
@@ -117,7 +123,15 @@ SOURCES = {
         FROM scope c JOIN tasks t ON t.cid=c.id
         WHERE t.resolution IS NULL AND :role IN ('manager','finance') AND t.assignee='finance'
         UNION ALL
-        SELECT cid,description,NULL,title,owner,due,at,tab,state FROM (
+        SELECT c.id,c.description,h.id,'Подтвердить передачу дела',h.assignee,NULL,h.at,'Задачи','К приёму'
+        FROM scope c JOIN handovers h ON h.cid=c.id AND h.stage=c.stage AND h.assignee=c.owner
+        WHERE h.accepted IS NULL AND c.status!='Закрыто'
+        AND h.id=(SELECT max(id) FROM handovers WHERE cid=c.id)
+        AND (:role='manager' OR h.assignee=:actor)
+        UNION ALL
+        SELECT cid,description,NULL,title,owner,due,at,tab,
+          CASE WHEN NOT EXISTS(SELECT 1 FROM users u WHERE u.login=route.owner AND active)
+             THEN 'Без исполнителя' ELSE state END FROM (
           SELECT id cid,description,created at,NULL due,
           CASE status WHEN 'Принято' THEN 'Проверить договор' WHEN 'Уточнение' THEN 'Уточнить условия'
             WHEN 'Покрытие' THEN 'Назначить осмотр' WHEN 'Осмотр' THEN 'Передать акт'
@@ -132,7 +146,7 @@ SOURCES = {
           CASE status WHEN 'Принято' THEN 'Новое' WHEN 'Доработка' THEN 'Возвращено'
             WHEN 'Уточнение' THEN 'Ожидание' ELSE 'В работе' END state
           FROM scope WHERE status!='Закрыто'
-        ) WHERE :role='manager' OR owner=:actor OR (:role='finance' AND owner='finance')
+        ) route WHERE :role='manager' OR owner=:actor OR (:role='finance' AND owner='finance')
         """,
 }
 
@@ -172,3 +186,86 @@ def register(view: str, r: Request, q: str = Query("", max_length=200),
                                               " ORDER BY " + order + " LIMIT :limit OFFSET :offset", args)]
         return dict(total=summary.pop("total"), totals=summary, states=states,
                     page=page, size=size, items=items)
+
+
+@action("handover","manager")
+def handover(db,u,c,p):
+    name = staff(db,c,p)
+    check(name!=c["owner"] and row(db,"SELECT 1 FROM users WHERE login=? AND role='adjuster'",name),
+          "Укажите другого активного урегулировщика подразделения")
+    if c["stage"]>1:
+        check(not row(db,"""SELECT 1 FROM calculations x JOIN decisions d ON d.calc=x.id
+                          WHERE x.cid=? AND x.stage=? AND x.author=? AND d.verdict='approved'""",
+                      c["id"],c["stage"]-1,name),
+              "Сохраните независимость пересмотра")
+    reason=field(p,"reason")
+    tid=db.execute("""INSERT INTO handovers(cid,stage,previous,assignee,actor,at,reason)
+                   VALUES(?,?,?,?,?,?,?)""",(c["id"],c["stage"],c["owner"],name,u["login"],now(),reason)).lastrowid
+    db.execute("UPDATE cases SET owner=? WHERE id=?",(name,c["id"]))
+    count = db.execute("UPDATE work_items SET assignee=? WHERE cid=? AND assignee=? AND completed IS NULL",
+                       (name,c["id"],c["owner"])).rowcount
+    return {"id":tid,"note":f"{c['owner']} → {name} · передано задач {count} · {reason}"}
+
+
+@action("accept_work","adjuster")
+def accept_work(db,u,c,p):
+    reason=field(p,"reason")
+    check(db.execute("""UPDATE handovers SET accepted=?,confirmation=?
+                   WHERE id=(SELECT max(id) FROM handovers WHERE cid=? AND stage=?)
+                   AND assignee=? AND accepted IS NULL""",
+                     (now(),reason,c["id"],c["stage"],u["login"])).rowcount,
+          "Нет передачи для подтверждения")
+    return {"note":reason}
+
+
+def local_time(value):
+    from datetime import UTC,datetime
+    try:
+        dt=datetime.fromisoformat(value)
+    except ValueError:
+        check(False,"Укажите дату и время посещения")
+    check(dt.tzinfo is not None, "Нужно смещение местного времени относительно UTC")
+    try:
+        return dt.astimezone(UTC).isoformat()
+    except OverflowError:
+        check(False,"Время вне рабочего диапазона")
+
+
+def finish_visit(db,c,u,state,reason):
+    db.execute("""UPDATE visits SET ended=?,ended_by=?,state=?,cancellation=?
+               WHERE cid=? AND ended IS NULL""",(now(),u["login"],state,reason,c["id"]))
+
+
+@action("schedule","manager","adjuster")
+def schedule(db,u,c,p):
+    check(c["expert"] and row(db,"SELECT 1 FROM users WHERE login=? AND active",c["expert"]),
+          "Назначьте доступного эксперта")
+    start,end=field(p,"start",50),field(p,"end",50)
+    begin,finish=local_time(start),local_time(end)
+    check(begin<finish,"Конец осмотра должен быть позднее начала")
+    check(not row(db,"""SELECT 1 FROM visits WHERE expert=? AND cid!=? AND ended IS NULL
+                      AND start_utc<? AND end_utc>?""",c["expert"],c["id"],finish,begin),
+          "У эксперта уже запланирован осмотр на это время")
+    reason=field(p,"reason")
+    finish_visit(db,c,u,"Перенесён",reason)
+    vid=db.execute("""INSERT INTO visits(cid,stage,expert,actor,at,start,end,start_utc,end_utc,reason,state)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,'Предложен')""",
+                   (c["id"],c["stage"],c["expert"],u["login"],now(),start,end,begin,finish,reason)).lastrowid
+    return {"id":vid,"note":f"Интервал №{vid} · {reason}"}
+
+
+@action("confirm_visit","expert")
+def confirm_visit(db,u,c,p):
+    check(type(p.get("id")) is int and db.execute("""UPDATE visits SET confirmed=?,state='Подтверждён'
+                  WHERE id=? AND cid=? AND expert=? AND state='Предложен' AND ended IS NULL""",
+                 (now(),p["id"],c["id"],u["login"])).rowcount, "Интервал недоступен")
+    return {"note":f"Интервал №{p['id']}"}
+
+
+@action("cancel_visit","manager","adjuster","expert")
+def cancel_visit(db,u,c,p):
+    check(type(p.get("id")) is int and row(db,"SELECT id FROM visits WHERE cid=? AND id=? AND ended IS NULL",
+                                           c["id"],p["id"]),"Интервал недоступен")
+    reason=field(p,"reason")
+    finish_visit(db,c,u,"Отменён",reason)
+    return {"note":reason}

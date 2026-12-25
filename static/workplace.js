@@ -137,6 +137,21 @@ function assignments() {
   if (people && c.status !== "Закрыто") html += box("Новое поручение", form("task",
     grid(input("title", "Задача") + select("assignee", "Исполнитель", people) + input("due", "Срок", "", "date")),
     "Назначить задачу"));
+  if (is("manager") && c.status !== "Закрыто") {
+    const next = c.staff.filter(x=>x.role === "adjuster" && x.login !== c.owner);
+    html += box("Ответственный · " + c.owner, next.length ?
+      form("handover",grid(select("assignee","Новый урегулировщик",next.map(x => x.login)) + reason()) +
+      "<p>Незавершённые поручения прежнего ответственного перейдут вместе с делом. Сроки сохранятся.</p>",
+        "Передать дело") : "<p>Нет доступной замены в подразделении.</p>");
+  }
+  if (c.handover.length) {
+    const latest = c.handover.at(-1);
+    html += box("Передачи дела",table(["Дата","От кого","Кому","Передал","Основание","Подтверждение"],
+      c.handover.map(x=>[date(x.at),x.previous,x.assignee,x.actor,x.reason,x.accepted ?
+        date(x.accepted)+" · "+x.confirmation : "—"])) +
+      (mine() && c.status !== "Закрыто" && latest.stage === c.stage && latest.assignee === me.login && !latest.accepted ?
+        form("accept_work", grid(input("reason","Проверка сроков")), "Подтвердить приём") : ""));
+  }
   for (const t of c.work) {
     html += box(t.title, info({"Исполнитель":t.assignee, "Срок":t.due, "Поставил":t.creator,
       "Состояние":t.completed ? "Выполнено" : "Назначено", "Результат":t.resolution}) +

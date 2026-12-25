@@ -465,6 +465,8 @@ function overview() {
   if (!p && is("manager"))
     html += box("Связать с событием", form("link_event", grid(
       input("source", "Номер связанного дела") + reason()), "Подтвердить связь"));
+  if (!p && is("manager") && c.event_history.length && c.event_history[0].previous !== c.event)
+    html += box("Отделить дело от события", form("unlink_event", grid(reason()), "Подтвердить отделение"));
   if (c.event_history.length)
     html += box("Связи событий", table(["Было", "Стало", "Дело", "Основание", "Автор"],
       c.event_history.map(h => [h.previous, h.current, h.source, h.reason, h.actor])));
@@ -678,9 +680,27 @@ function files() {
             '<input type="file" name="files" required>', "Сохранить версию") + "</details>" : ""),
   );
 }
+function visitPanel() {
+  const active = c.visits.find(x => !x.ended);
+  const coordinator = (mine() || is("manager")) && c.expert;
+  if (!coordinator && !c.visits.length) return "";
+  let html = c.visits.length ? table(["Эксперт","Местное время начала","Окончание","Статус","Основание","Завершение"],
+    c.visits.map(v=>[v.expert,v.start,v.end,v.state,v.reason,v.cancellation])) : "";
+  if (active && is("expert") && !active.confirmed)
+    html += form("confirm_visit",hidden("id",active.id),"Подтвердить интервал");
+  if (active && (coordinator || is("expert")))
+    html += "<details><summary>Отмена интервала</summary>" +
+      form("cancel_visit",hidden("id",active.id)+grid(reason()),"Отменить интервал")+"</details>";
+  if (coordinator) html += "<details><summary>" + (active ? "Перенести осмотр" : "Запланировать осмотр") +
+    "</summary>" + form("schedule", grid(input("start","С","", "datetime-local") +
+    input("end","До","","datetime-local") + input("offset","Смещение от UTC, ±ЧЧ:ММ","+03:00") + reason()),
+    "Предложить интервал") + "</details>";
+  return box("График осмотров",html);
+}
 function acts() {
+  const calendar = visitPanel();
   if (is("expert"))
-    return box(
+    return calendar + box(
       "Новый акт · этап " + c.stage,
       form(
         "act",
@@ -714,7 +734,7 @@ function acts() {
       ),
     );
   return (
-    html +
+    calendar + html +
     c.acts
       .map((x) =>
         box(
@@ -1252,6 +1272,11 @@ root.addEventListener("submit", async (e) => {
       const out = await api("/upload/" + f.dataset.case, fd);
       toast(out.map((x) => x.name + " · " + x.result).join(", "), out.some(x => x.result !== "Принят"));
     } else {
+      if (op === "schedule") {
+        data.start += data.offset;
+        data.end += data.offset;
+        delete data.offset;
+      }
       if (data.id) data.id = +data.id;
       if (data.act) data.act = +data.act;
       if (data.calc) {

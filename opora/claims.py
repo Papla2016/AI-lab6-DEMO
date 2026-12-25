@@ -161,6 +161,23 @@ def link_event(db, u, c, p):
     return {"note": f"{c['event']} → {source['event']} · {reason}"}
 
 
+@action("unlink_event", "manager")
+def unlink_event(db, u, c, p):
+    check(not row(db,"SELECT 1 FROM case_contracts WHERE cid=?",c["id"]),
+          "Событие зафиксировано договорным снимком")
+    link=row(db,"SELECT * FROM event_history WHERE cid=? ORDER BY id DESC", c["id"])
+    check(link,"Нет связи для отделения")
+    original=row(db,"SELECT previous FROM event_history WHERE cid=? ORDER BY id",c["id"])[0]
+    check(c["event"]!=original,"Нет связи для отделения")
+    reason=field(p,"reason")
+    db.execute("""INSERT INTO event_history(cid,source,previous,current,actor,reason,at)
+                  VALUES(?,?,?,?,?,?,?)""",
+               (c["id"],link["source"],c["event"],original,u["login"],reason,now()))
+    change(db,c,event=original)
+    audit(db,u["login"],link["source"],"Отделено дело",c["id"])
+    return {"note":f"{c['event']} → {original} · {reason}"}
+
+
 def shared_conditions(db, c, key):
     # Reuse the confirmed terms, not another claimant's analysis or decision.
     snap = row(db, """SELECT p.body FROM case_contracts p JOIN cases s ON p.cid=s.id
@@ -241,6 +258,8 @@ def assign(db, u, c, p):
         ),
         "Эксперт недоступен",
     )
+    from .workplace import finish_visit
+    finish_visit(db,c,u,"Переназначен",field(p,"reason"))
     change(db, c, expert=name, status="Осмотр")
     return {"note": name + " · " + field(p, "reason")}
 
@@ -277,6 +296,8 @@ def inspection(db, u, c, p):
         "INSERT INTO inspections(cid,stage,expert,at,body) VALUES(?,?,?,?,?)",
         (c["id"], c["stage"], u["login"], now(), encode(body)),
     ).lastrowid
+    from .workplace import finish_visit
+    finish_visit(db,c,u,"Завершён",None)
     change(db, c, expert=None, status="Акт получен")
     return {"note": f"Акт №{act}"}
 

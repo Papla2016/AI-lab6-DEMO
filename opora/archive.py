@@ -46,7 +46,7 @@ def archive(cid: str, r: Request):
         allowed = {
             "id", "description", "property", "status", "stage", "rev", "owner", "expert",
             "event", "received", "event_from", "event_to", "contact", "sample", "deductible",
-            "files", "event_history", "participants", "amendments", "policy", "acts", "calcs", "rights",
+            "files", "event_history","visits","handover", "participants", "amendments", "policy", "acts", "calcs", "rights",
             "bills", "balances", "ledger", "orders", "closings", "reviews", "letters",
             "reconciliations", "transfers", "allocations", "messages", "returns", "disputes", "revocations", "recoveries", "receipts", "reports",
         }

@@ -73,3 +73,69 @@ class Workplace(unittest.TestCase):
         self.assertEqual(totals["reserve"], 17500000)
         self.assertEqual(totals["pending"], 1000000)
         self.assertEqual(self.get("portfolio", start="2027-03-16")["total"], 0)
+
+    def test_owner_block_and_transfer(self):
+        w = self.w
+        w.login("manager")
+        w.do("task",title="Акт",due="2024-01-03",assignee="adjuster")
+        w.login("admin")
+        w.client.post("/api/users/adjuster").raise_for_status()
+        w.login("manager")
+        entries = self.get("tasks", state="Без исполнителя")["items"]
+        self.assertEqual(len([x for x in entries if x["cid"]==w.cid]),2)
+        for assignee in ("north","adjuster","finance"):
+            w.do("handover",422,assignee=assignee,reason="Отпуск")
+        rev = w.detail()["rev"]
+        w.do("handover",assignee="reviewer",reason="Отпуск")
+        w.do("handover",409,rev=rev,assignee="reviewer",reason="Отпуск")
+        w.do("accept_work",403,reason="Подтверждаю")
+        w.login("reviewer")
+        d = w.detail()
+        self.assertEqual(d["owner"],"reviewer")
+        self.assertEqual(d["work"][0]["due"],"2024-01-03")
+        self.assertEqual(d["handover"][-1]["previous"],"adjuster")
+        self.assertEqual(d["handover"][-1]["reason"],"Отпуск")
+        self.assertEqual(self.get("tasks",state="К приёму")["total"],1)
+        w.do("accept_work",reason="Срок учтён")
+        w.do("accept_work",422,reason="Повтор")
+        self.assertEqual(self.get("tasks",state="К приёму")["total"],0)
+        self.assertEqual(self.get("tasks",state="Просрочено")["total"],1)
+
+    def test_event_history(self):
+        w = self.w
+        w.login("manager")
+        for cid in ["CL17002","CL17003"]:
+            w.cid=cid
+            initial = w.detail()
+            w.do("link_event",source="CL17001",reason="Залив")
+            w.do("unlink_event",reason="Адрес не совпал")
+            after=w.detail()
+            self.assertEqual(after["event"], initial["event"])
+            self.assertEqual(len(after["event_history"]),2)
+            self.assertEqual(after["balances"],initial["balances"])
+            w.do("unlink_event",422,reason="Повтор")
+
+    def test_visits(self):
+        w=self.w
+        w.login("adjuster")
+        w.do("policy", number="P-"+w.cid,reason="Проверено")
+        w.do("assign", expert="expert",reason="Осмотр")
+        data={"start":"2027-03-16T08:30:00+03:00","end":"2027-03-16T11:00:00+03:00","reason":"Доступ"}
+        w.do("schedule",422,**{**data,"start":"2027-03-16T08:30"})
+        w.do("schedule",422,**{**data,"end":data["start"]})
+        before=w.detail()["received"]
+        first=w.do("schedule",**data)["id"]
+        w.login("expert")
+        self.assertEqual(w.detail()["visits"][0]["start_utc"],"2027-03-16T05:30:00+00:00")
+        w.do("confirm_visit",id=first)
+        w.login("adjuster")
+        second=w.do("schedule",**{**data,"start":"2027-03-16T09:00:00+03:00","reason":"По просьбе клиента"})["id"]
+        w.login("expert")
+        w.do("confirm_visit",422,id=first)
+        w.do("confirm_visit",id=second)
+        w.do("cancel_visit",id=second,reason="Нет доступа")
+        d=w.detail()
+        self.assertEqual(d["received"],before)
+        self.assertEqual([x["state"] for x in d["visits"]],["Перенесён","Отменён"])
+        self.assertEqual(d["visits"][1]["cancellation"],"Нет доступа")
+        self.assertTrue(d["visits"][0]["confirmed"])

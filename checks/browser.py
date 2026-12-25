@@ -75,8 +75,12 @@ with sync_playwright() as pw:
     send("upload")
     button("Осмотр")
     send("assign", reason="Залив")
+    page.get_by_text("Запланировать осмотр",exact=True).click()
+    send("schedule",start="2027-03-16T08:30",end="2027-03-16T10:00",reason="Согласовано")
     login("expert")
     button("Осмотр")
+    send("confirm_visit")
+    expect(page.get_by_text("Подтверждён",exact=True)).to_be_visible()
     for _ in range(2):
         button("+ Позиция")
     for i, (name, price, obj) in enumerate([
