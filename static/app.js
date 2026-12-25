@@ -1018,8 +1018,10 @@ function finance() {
                     money("amount", "К перечислению, ₽", left / 100) +
                       input("account", "Учебный счёт", "TEST-" + a.id),
                   ),
-                "Создать распоряжение",
-              )
+                sessionStorage.getItem("intent:" + me.login + ":" + cid + ":" + a.id)
+                  ? "Повторить запрос с прежним ключом" : "Создать распоряжение",
+              ) + (sessionStorage.getItem("intent:" + me.login + ":" + cid + ":" + a.id)
+                ? btn("new-intent", "Сверено · начать другой транш", a.id) : "")
             : ""),
       );
     }
@@ -1225,6 +1227,10 @@ root.addEventListener("click", async (e) => {
       await api("/users/" + k, {});
       await start();
     }
+    if (a === "new-intent" && confirm("Сверили ранее созданные распоряжения? Для отдельного транша будет использован новый ключ.")) {
+      sessionStorage.removeItem("intent:" + me.login + ":" + cid + ":" + k);
+      await refresh();
+    }
     if (a === "remove") b.closest(".item").remove();
     if (a === "add") $("#items").insertAdjacentHTML("beforeend", actLine());
     if (a === "part") $("#parts").insertAdjacentHTML("beforeend", part());
@@ -1239,7 +1245,9 @@ root.addEventListener("submit", async (e) => {
     fd = new FormData(f),
     data = Object.fromEntries(fd);
   const button = f.querySelector("button:not([type=button])");
+  if (button.disabled) return;
   button.disabled = true;
+  const orderSlot = op === "order" ? "intent:" + me.login + ":" + f.dataset.case + ":" + data.allocation : null;
   try {
     if (op === "login") {
       await api("/login", data);
@@ -1274,10 +1282,16 @@ root.addEventListener("submit", async (e) => {
           ),
         );
       }
+      if (orderSlot) {
+        data.intent = sessionStorage.getItem(orderSlot) ||
+          crypto.getRandomValues(new Uint32Array(4)).join("-");
+        sessionStorage.setItem(orderSlot, data.intent);
+      }
       const result = await api("/cases/" + f.dataset.case + "/" + op, {
         ...data,
         rev: Number(f.dataset.rev),
       });
+      if (orderSlot) sessionStorage.removeItem(orderSlot);
       toast(result.note || "Сохранено", result.conflict);
     }
     await refresh();

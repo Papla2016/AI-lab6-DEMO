@@ -1,3 +1,4 @@
+import hashlib
 import json
 import secrets
 
@@ -210,6 +211,30 @@ def issue(
     return {"id": oid, "note": f"Распоряжение №{oid}"}
 
 
+def order_intent(p):
+    key = field(p, "intent", 100)
+    payload = [field(p, "allocation"), cents(p.get("amount")), field(p, "account")]
+    return key, hashlib.sha256(encode(payload).encode()).hexdigest()
+
+
+def replay_order(db, u, c, p):
+    key, fingerprint = order_intent(p)
+    old = row(db, "SELECT * FROM order_intents WHERE intent=?", key)
+    if not old:
+        return None
+    check(old["actor"] == u["login"] and old["cid"] == c["id"],
+          "Идентификатор команды уже использован", 409)
+    if old["fingerprint"] != fingerprint:
+        audit(db, u["login"], c["id"], "Конфликт распоряжения",
+              old["fingerprint"] + " / " + fingerprint, "Конфликт")
+        # No writes precede replay detection. Preserve the two fingerprints.
+        db.commit()
+        check(False, "С тем же ключом изменены данные. Сверьте распоряжение", 409)
+    oid = old["oid"]
+    audit(db, u["login"], c["id"], "Повтор создания распоряжения", f"№{oid}")
+    return {"id": oid, "note": f"Распоряжение №{oid}"}
+
+
 @action("order", "finance")
 def order(db, u, c, p):
     a = row(
@@ -235,7 +260,11 @@ def order(db, u, c, p):
         0 < amt <= a["amount"] - used,
         "Превышен доступный остаток доли или неверная сумма",
     )
-    return issue(db, u, c, amt, a["recipient"], field(p, "account"), a["id"])
+    result = issue(db, u, c, amt, a["recipient"], field(p, "account"), a["id"])
+    key, fingerprint = order_intent(p)
+    db.execute("INSERT INTO order_intents VALUES(?,?,?,?,?)",
+               (key, u["login"], c["id"], fingerprint, result["id"]))
+    return result
 
 
 @action("replace", "finance")

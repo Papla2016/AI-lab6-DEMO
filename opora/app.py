@@ -234,6 +234,13 @@ def command(cid: str, op: str, p: dict, r: Request):
             allow(u, *roles)
             if u["role"] == "adjuster":
                 check(c["owner"] == actor, "Дело назначено другому урегулировщику", 403)
+            if op == "order":
+                header = r.headers.get("Idempotency-Key")
+                if header is not None:
+                    check(p.setdefault("intent", header) == header, "Ключи команды различаются", 409)
+                replay = finance.replay_order(db, u, c, p)
+                if replay:
+                    return replay
             check(closed or c["status"] != "Закрыто", "Нужен пересмотр дела")
             check(c["rev"] == p.get("rev"), "Дело изменилось. Обновите карточку", 409)
             if op in ("approve", "send", "close"):

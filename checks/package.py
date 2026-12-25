@@ -108,6 +108,7 @@ def populate(home):
             for i, amount in enumerate(schedule):
                 oid = run(
                     "order",
+                    intent=f"{cid}-tranche-{i}",
                     amount=amount,
                     account="TEST-" + str(i),
                     allocation=str(allocations[i % len(shares)]["id"]),

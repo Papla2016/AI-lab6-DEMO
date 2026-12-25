@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from uuid import uuid4
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -183,7 +184,7 @@ class Workflow(unittest.TestCase):
 
     def issue(self, amount, aid=None):
         return self.do(
-            "order", allocation=aid or self.aid, amount=amount, account="TEST-A"
+            "order", intent=str(uuid4()), allocation=aid or self.aid, amount=amount, account="TEST-A"
         )["id"]
 
     def send(self, oid):

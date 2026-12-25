@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY, cid TEXT REFERENCES ca
 CREATE TABLE IF NOT EXISTS allocations(id INTEGER PRIMARY KEY, calc INTEGER REFERENCES calculations, recipient TEXT, basis TEXT, share TEXT, amount INTEGER, actor TEXT, UNIQUE(calc,recipient));
 CREATE TABLE IF NOT EXISTS orders(
  id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases,stage INTEGER, allocation INTEGER REFERENCES allocations, component TEXT, amount INTEGER CHECK(amount>0), recipient TEXT, account TEXT, creator TEXT, verifier TEXT, previous INTEGER UNIQUE REFERENCES orders, version INTEGER, state TEXT, op TEXT UNIQUE, reason TEXT, at TEXT, sent TEXT, paid TEXT);
+CREATE TABLE IF NOT EXISTS order_intents(
+ intent TEXT PRIMARY KEY NOT NULL, actor TEXT NOT NULL REFERENCES users, cid TEXT NOT NULL REFERENCES cases,
+ fingerprint TEXT NOT NULL, oid INTEGER NOT NULL UNIQUE REFERENCES orders
+);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,reference TEXT UNIQUE, oid INTEGER REFERENCES orders, payload TEXT, result TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS closings(cid TEXT REFERENCES cases, stage INTEGER, at TEXT, actor TEXT, conclusion TEXT, paid INTEGER, PRIMARY KEY(cid,stage));
 CREATE TABLE IF NOT EXISTS bills(id INTEGER PRIMARY KEY, ref TEXT UNIQUE, cid TEXT REFERENCES cases, other TEXT REFERENCES cases, amount INTEGER, first INTEGER, rule TEXT, actor TEXT, approver TEXT, oid INTEGER REFERENCES orders, created TEXT);

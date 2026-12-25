@@ -68,3 +68,48 @@ class Safeguards(unittest.TestCase):
         w = self.w
         w.do("calculate", 422, **{**p, "compared": False})
         self.assertEqual(w.do("calculate", **p)["total"], 8000000)
+
+    def test_order_retry(self):
+        w = self.w
+        w.approved()
+        p = dict(allocation=w.aid, amount=70000, account="TEST-A", intent="tranche-one")
+        rev = w.detail()["rev"]
+        a = w.do("order", **p)
+        self.assertEqual(w.do("order", **p)["id"], a["id"])
+        self.assertEqual(w.do("order", rev=rev, **{**p, "amount": "70000.00"})["id"], a["id"])
+        self.assertEqual(w.detail()["rev"], rev + 1)
+        w.do("order", 409, **{**p, "amount": 70001})
+        w.do("order", 409, **{**p, "account": "TEST-B"})
+        b = w.do("order", **{**p, "intent": "tranche-two"})
+        self.assertNotEqual(a["id"], b["id"])
+        w.do("order", 422, **{**p, "amount": 105001, "intent": "too-large"})
+        self.assertEqual(len(w.detail()["orders"]), 2)
+
+    def test_missing_intent(self):
+        w = self.w
+        w.approved()
+        w.do("order", 422, allocation=w.aid, amount=70000, account="TEST-A")
+        self.assertFalse(w.detail()["orders"])
+
+    def test_concurrent_intents(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        w = self.w
+        w.approved()
+        def race(intents, amount):
+            gate = Barrier(2)
+            rev = w.detail()["rev"]
+            def submit(key):
+                gate.wait(timeout=10)
+                return w.client.post("/api/cases/" + w.cid + "/order", json=dict(
+                    allocation=w.aid, account="TEST-A", amount=amount, intent=key, rev=rev))
+            with ThreadPoolExecutor(2) as pool:
+                return list(pool.map(submit, intents))
+        a, b = race(["same", "same"], 70000)
+        self.assertEqual([a.status_code, b.status_code], [200, 200])
+        self.assertEqual(a.json()["id"], b.json()["id"])
+        both = race(["second", "third"], 175000)
+        self.assertEqual(sorted(r.status_code for r in both), [200, 409])
+        self.assertEqual(sum(o["amount"] for o in w.detail()["orders"]), 24500000)
+        w.do("order", 422, intent="extra", amount="0.01", allocation=w.aid, account="TEST-A")
