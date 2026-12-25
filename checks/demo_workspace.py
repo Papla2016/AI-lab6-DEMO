@@ -56,6 +56,10 @@ def generate(home):
                 run(cid, "assign", expert="expert", reason="Осмотр следов протечки")
             if stage >= 4:
                 login("expert")
+                upload = client.post("/api/upload/" + cid,
+                                     files={"files": ("act.txt", f"Act {i}".encode())})
+                upload.raise_for_status()
+                assert upload.json()[0]["result"] == "Принят"
                 run(cid, "act", facts="Следы воды", statement="Протечка",
                     cause="Вода", visit=day, lines=[{
                         "name": "Отделка", "unit": "шт", "qty": 1,

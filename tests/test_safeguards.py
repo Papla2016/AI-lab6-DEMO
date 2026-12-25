@@ -113,3 +113,77 @@ class Safeguards(unittest.TestCase):
         self.assertEqual(sorted(r.status_code for r in both), [200, 409])
         self.assertEqual(sum(o["amount"] for o in w.detail()["orders"]), 24500000)
         w.do("order", 422, intent="extra", amount="0.01", allocation=w.aid, account="TEST-A")
+
+    def test_approval_without_materials(self):
+        w = self.w
+        w.act(materials=False)
+        w.calc()
+        w.login("manager")
+        w.do("approve", 422, reason="Нет подтверждающих материалов")
+        self.assertFalse(w.detail()["ledger"])
+
+    def test_free_text_payment(self):
+        w = self.w
+        w.act()
+        w.calc()
+        w.login("manager")
+        w.do("approve", reason="Согласовано")
+        w.login("finance")
+        w.do("allocate", 422, parts=[dict(share="1", recipient="Контакт", basis="Назвался владельцем")])
+        self.assertFalse(w.detail()["allocations"])
+
+    def test_revoked_after_verification(self):
+        w = self.w
+        w.approved(share="0.5")
+        a = w.issue(122500)
+        b = w.issue(122500, str(w.detail()["allocations"][1]["id"]))
+        w.login("checker")
+        for oid in [a, b]:
+            w.do("verify", id=oid)
+        w.login("manager")
+        w.do("revoke_right", id=1, reason="Отзыв")
+        w.login("finance")
+        w.do("send", 422, id=a)
+        w.do("replace", 422, id=a, account="TEST-X", reason="Замена")
+        w.do("send", id=b)
+        self.assertEqual([x["state"] for x in w.detail()["orders"]], ["Готово", "Отправлено"])
+
+    def test_expired_right(self):
+        from unittest.mock import patch
+        w = self.w
+        w.approved()
+        x = w.issue(70000)
+        w.login("checker")
+        w.do("verify", id=x)
+        w.login("finance")
+        with patch("opora.finance.now", return_value="2099-01-01T00:00:00+00:00"):
+            w.do("send", 422, id=x)
+            w.do("order", 422, allocation=w.aid, intent="expired", amount=1, account="TEST-A")
+        self.assertEqual(len(w.detail()["orders"]), 1)
+
+    def test_ineligible_participant_and_counterfeit_share(self):
+        w = self.w
+        w.act()
+        w.calc()
+        for role in ["Заявитель", "Получатель"]:
+            w.do("participant", person=role, role=role, basis="Пример", since="2025-01-01")
+        w.login("manager")
+        w.do("approve", reason="Проверено")
+        grant = dict(participant="1", file="1", share="1", reason="Документ")
+        w.do("grant_right", 422, **grant)
+        grant.update(participant="2", share="0.5")
+        w.do("grant_right", **grant)
+        w.login("finance")
+        w.do("grant_right", 403, **grant)
+        w.do("allocate", 422, parts=[dict(recipient="Получатель", basis="Документ", share=1, right="1")])
+
+    def test_right_evidence_before_send(self):
+        w = self.w
+        w.approved()
+        x = w.issue(70000)
+        w.login("checker")
+        w.do("verify", id=x)
+        w.login("finance")
+        (w.home / "files" / w.detail()["files"][0]["sha"]).write_bytes(b"bad")
+        w.do("send", 503, id=x)
+        self.assertEqual(w.detail()["orders"][0]["state"], "Готово")

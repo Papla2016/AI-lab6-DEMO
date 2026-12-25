@@ -527,13 +527,19 @@ def amendment_decision(db, u, c, p):
     return {"note": field(p, "reason")}
 
 
+def verify_material(home, f):
+    try:
+        with (home / "files" / f["sha"]).open("rb") as data:
+            ok = hashlib.file_digest(data, "sha256").hexdigest() == f["sha"]
+    except OSError:
+        ok = False
+    check(ok, f"Недоступен материал №{f['id']}. Операция приостановлена", 503)
+
+
 def verified_files(db, c, home, calc):
     """The demo requires all evidence on file at approval to be readable."""
-    for f in rows(db, "SELECT * FROM files WHERE cid=?", c["id"]):
-        try:
-            with (home / "files" / f["sha"]).open("rb") as data:
-                ok = hashlib.file_digest(data, "sha256").hexdigest() == f["sha"]
-        except OSError:
-            ok = False
-        check(ok, f"Недоступен материал №{f['id']}. Утверждение приостановлено", 503)
+    documents = rows(db, "SELECT * FROM files WHERE cid=?", c["id"])
+    check(documents, "Приложите подтверждающие материалы до утверждения")
+    for f in documents:
+        verify_material(home, f)
         db.execute("INSERT INTO attachments_checked VALUES(?,?)", (calc, f["id"]))

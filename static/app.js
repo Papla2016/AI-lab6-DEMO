@@ -905,17 +905,35 @@ function calculate() {
         .join("") || "<p>Сначала получите акт осмотра</p>"
   );
 }
-function part(n = "", s = 1) {
-  return (
-    '<div class="line item">' +
-    grid(
-      input("recipient", "Получатель", n) +
-        input("basis", "Основание права") +
-        money("share", "Доля от 0 до 1", s),
-    ) +
-    btn("remove", "Убрать") +
-    "</div>"
-  );
+function payees(fin) {
+  const valid = c.rights.filter(r => r.valid);
+  const candidates = c.participants.filter(p =>
+    ["Получатель", "Выгодоприобретатель", "Представитель"].includes(p.role) &&
+    !valid.some(r => r.person === p.person));
+  let html = table(["Получатель", "Основание", "Доля", "Документ", "Проверка"],
+    c.rights.map(r => [r.person, r.basis, r.share, "№" + r.file,
+      r.valid ? r.actor + " · действует" : r.revocation || "Вне срока"]));
+  if (is("manager") && c.status !== "Закрыто") {
+    const docs = c.files.filter(f => current().documents.includes(f.id));
+    if (candidates.length && !c.allocations.length) {
+      html += form("grant_right", grid(
+        select("participant", "Участник", candidates.map(p => [p.id, p.person + " · " + p.role])) +
+        select("file", "Подтверждающий документ", docs.map(f => [f.id, f.name])) +
+        money("share", "Подтверждённая доля от 0 до 1") +
+        input("reason", "Основание проверки")), "Подтвердить право");
+    }
+    if (valid.length) html += '<details><summary>Отозвать право</summary>' +
+      form("revoke_right", grid(select("id", "Право", valid.map(r => [r.id, r.person])) +
+        reason()), "Отозвать право") + '</details>';
+  }
+  if (!valid.length)
+    html += '<p class="note">Урегулировщик добавляет участника в обзоре. Руководитель подтверждает право по документу в разделе финансов.</p>';
+  if (fin && valid.length && !c.allocations.length)
+    html += form("allocate", valid.map(r => '<div class="item">' +
+      hidden("right", r.id) + hidden("recipient", r.person) +
+      hidden("share", r.share) + '</div>').join("") +
+      grid(tick("confirm", "Подтверждаю остаток последней строке")), "Распределить");
+  return box("Права и доли возмещения", html);
 }
 function finance() {
   const open = c.status !== "Закрыто",
@@ -988,19 +1006,7 @@ function finance() {
     }),
   );
   if (current()?.decision?.verdict === "approved" && current().total) {
-    if (!c.allocations.length && fin)
-      html += box(
-        "Доли возмещения",
-        form(
-          "allocate",
-          '<div id="parts">' +
-            part(c.policy.beneficiary) +
-            "</div>" +
-            btn("part", "+ Получатель") +
-            grid(tick("confirm", "Подтверждаю остаток последней строке")),
-          "Распределить",
-        ),
-      );
+    html += payees(fin);
     for (const a of c.allocations) {
       const left =
         a.amount -
@@ -1233,7 +1239,7 @@ root.addEventListener("click", async (e) => {
     }
     if (a === "remove") b.closest(".item").remove();
     if (a === "add") $("#items").insertAdjacentHTML("beforeend", actLine());
-    if (a === "part") $("#parts").insertAdjacentHTML("beforeend", part());
+
   } catch (err) {
     toast(err.message, true);
   }

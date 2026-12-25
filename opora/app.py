@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from . import finance, review  # noqa: F401 — register action handlers
 from .archive import api_archive
-from .claims import api_claims, latest, verified_files
+from .claims import api_claims, latest, verified_files, verify_material
 from .core import (
     ROLES,
     ROOT,
@@ -252,6 +252,17 @@ def command(cid: str, op: str, p: dict, r: Request):
                     ),
                     "Требуется разбор новых условий руководителем",
                 )
+            if op in ("grant_right", "send"):
+                fid = p.get("file") if op == "grant_right" else None
+                if op == "send":
+                    order = finance.find_order(db, c, p)
+                    if order["allocation"]:
+                        fid = finance.check_allocation(db, c, order["allocation"], order["recipient"])["file"]
+                if fid is not None:
+                    check(isinstance(fid, (str, int)), "Неверная ссылка на документ")
+                    document = row(db, "SELECT id,sha FROM files WHERE id=? AND cid=?", fid, cid)
+                    check(document, "Нужен материал дела")
+                    verify_material(r.app.state.home, document)
             result = fn(db, u, c, p) or {}
             if op == "approve":
                 verified_files(

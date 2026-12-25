@@ -88,21 +88,23 @@ def populate(home):
                 ],
             )
             assert calc["total"] == sum(schedule) * 100
+            shares = ["0.625", "0.375"] if cid == "CL17002" else ["1"]
+            roles = ["Страхователь", "Собственник", "Заявитель", "Представитель",
+                     "Выгодоприобретатель", "Получатель"]
+            for role in roles:
+                run("participant", role=role, person=f"{role} {cid}",
+                    basis="Соглашение А.17", since="2027-01-01", until="2035-12-31")
             login("manager")
             run("approve", reason="Контрольный пример")
+            snap = snapshot()
+            assert {p["role"] for p in snap["participants"]} == set(roles)
+            parts = []
+            for participant, share in zip(snap["participants"][-len(shares):], shares):
+                right = run("grant_right", participant=str(participant["id"]),
+                            file=str(snap["files"][0]["id"]), share=share, reason="Соглашение А.17")
+                parts.append(dict(recipient=participant["person"], right=right["id"], share=share))
             login("finance")
-            shares = ["0.625", "0.375"] if cid == "CL17002" else ["1"]
-            run(
-                "allocate",
-                parts=[
-                    {
-                        "recipient": f"Учебный получатель {i}",
-                        "basis": "Доля по соглашению",
-                        "share": s,
-                    }
-                    for i, s in enumerate(shares)
-                ],
-            )
+            run("allocate", parts=parts)
             invoices = []
             allocations = snapshot()["allocations"]
             for i, amount in enumerate(schedule):
@@ -148,6 +150,7 @@ def populate(home):
             assert record["files"][0]["sha"] == hashlib.sha256(data).hexdigest()
             manifest["cases"][cid] = {
                 "schedule": schedule,
+                "participants": record["participants"],
                 "files": record["files"],
                 "balances": record["balances"],
                 "calc": calc["id"],

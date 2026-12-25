@@ -70,7 +70,7 @@ class Workflow(unittest.TestCase):
         with sqlite3.connect(self.home / "base.db") as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM cases").fetchone()[0], 5)
 
-    def act(self, amount=260000, supplemental=False):
+    def act(self, amount=260000, supplemental=False, materials=True):
         self.login(getattr(self, "owner", "adjuster"))
         if not self.detail()["policy"]:
             self.do(
@@ -79,6 +79,9 @@ class Workflow(unittest.TestCase):
                 reason="Залив подтверждён",
                 date="2027-03-14",
             )
+        if materials and not self.detail()["files"]:
+            res = self.client.post("/api/upload/" + self.cid, files={"files": ("rights.txt", b"proof")})
+            self.assertEqual(res.json()[0]["result"], "Принят")
         self.do("assign", expert="expert", reason="Осмотр")
         self.login("expert")
         self.assertNotIn("contact", self.detail())
@@ -169,6 +172,19 @@ class Workflow(unittest.TestCase):
         self.assertEqual([x["result"] for x in results].count("Принят"), 7)
         self.assertEqual(len(self.detail()["files"]), 9)
 
+    def authorize(self, parts):
+        self.login(getattr(self, "owner", "adjuster"))
+        for part in parts:
+            self.do("participant", person=part["recipient"], role="Получатель",
+                    basis=part["basis"], since="2025-01-01", until="2035-01-01")
+            part["participant"] = str(self.detail()["participants"][-1]["id"])
+        self.login("manager")
+        for part in parts:
+            part["right"] = self.do("grant_right", participant=part.pop("participant"),
+                                    file=str(self.detail()["files"][0]["id"]),
+                                    share=part["share"], reason="Проверено")["id"]
+        self.login("finance")
+
     def approved(self, amount=260000, share="1", supplemental=False):
         self.act(amount, supplemental)
         self.calc()
@@ -179,6 +195,7 @@ class Workflow(unittest.TestCase):
         parts = [{"share": share, "recipient": "А", "basis": "Собственник"}]
         if share != "1":
             parts.append({"share": "0.5", "recipient": "Б", "basis": "Подрядчик"})
+        self.authorize(parts)
         self.do("allocate", parts=parts)
         self.aid = str(self.detail()["allocations"][0]["id"])
 
@@ -309,7 +326,7 @@ class Workflow(unittest.TestCase):
         self.login("manager")
         params = {
             "reason": "Скрытый ущерб",
-            "file": "1",
+            "file": str(self.detail()["files"][-1]["id"]),
             "representative": "rep@example.invalid",
             "expires": "2035-01-01",
         }
@@ -402,6 +419,7 @@ class Workflow(unittest.TestCase):
             {"share": "0.5", "recipient": name, "basis": "Владение"}
             for name in ["A", "B"]
         ]
+        self.authorize(parts)
         self.do("allocate", 422, parts=parts[:1])
         self.do("allocate", 422, parts=parts)
         self.assertEqual(
@@ -442,7 +460,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(self.detail()["ledger"]), 2)
 
     def test_storage_and_amendment(self):
-        self.act()
+        self.act(materials=False)
         self.calc()
         self.client.post(
             "/api/upload/" + self.cid, files={"files": ("act.txt", b"evidence")}

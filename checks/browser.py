@@ -61,6 +61,14 @@ with sync_playwright() as pw:
     cid = send("register", description="Залив квартиры", received="2027-03-15")["id"]
     login("adjuster")
     send("policy", date="2027-03-14", reason="Проверено")
+    for person, basis in [("Собственник", "Право собственности"), ("Мастерская", "Договор")]:
+        page.get_by_text("Добавить участника", exact=True).click()
+        send("participant", person=person, role="Получатель", since="2027-01-01", basis=basis)
+    button("Материалы")
+    page.locator("[name=files]").set_input_files(
+        {"name": "rights.txt", "mimeType": "text/plain", "buffer": b"rights"}
+    )
+    send("upload")
     button("Осмотр")
     send("assign", reason="Залив")
     login("expert")
@@ -88,13 +96,11 @@ with sync_playwright() as pw:
         login(login_name)
         button("Финансы")
 
+    button("Финансы")
+    for basis in ["Собственник", "Договор"]:
+        send("grant_right", share="0.5", reason=basis)
     fin()
-    page.fill("[name=share]", "0.5")
-    button("+ Получатель")
-    page.locator("[name=share]").last.fill("0.5")
-    page.locator("[name=recipient]").last.fill("Мастерская")
-    page.locator("[name=basis]").last.fill("Договор")
-    send("allocate", basis="Собственник")
+    send("allocate")
     send("order")
     send("order")
     fin("checker")
@@ -170,6 +176,7 @@ with sync_playwright() as pw:
     login("manager")
     send(
         "reopen",
+        file="2",
         reason="Новая позиция",
         representative="rep@example.invalid",
         expires="2037-01-01",
@@ -205,8 +212,10 @@ with sync_playwright() as pw:
         "reply", status=422, to="Представитель", confirm=True, reason="По доверенности"
     )
     send("reply", to="Заявитель", confirm=True, reason="Представитель утратил право")
+    button("Финансы")
+    send("grant_right", share="1", reason="Собственник")
     fin()
-    send("allocate", basis="Собственник")
+    send("allocate")
     send("order")
     fin("checker")
     send("verify")
@@ -241,7 +250,9 @@ with sync_playwright() as pw:
             manifest["calcs"][0]["author"] == "adjuster"
             and manifest["calcs"][-1]["author"] == "reviewer"
         )
-        assert z.read("files/" + manifest["files"][0]["sha"]) == b"evidence"
+        evidence = next(f for f in manifest["files"] if f["name"] == "evidence.txt")
+        assert z.read("files/" + evidence["sha"]) == b"evidence"
+        assert z.read("files/" + manifest["files"][0]["sha"]) == b"rights"
         assert all("account" not in x for x in manifest["orders"])
         assert manifest["letters"][-1]["address"] == "new@example.invalid"
         assert manifest["reports"][-1]["body"]["late"]

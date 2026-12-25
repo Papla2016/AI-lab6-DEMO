@@ -51,3 +51,12 @@ CREATE INDEX IF NOT EXISTS idx_audit_case ON audit(cid,seq);
 CREATE TABLE IF NOT EXISTS participants(id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases, person TEXT, role TEXT, basis TEXT, since TEXT, until_date TEXT);
 CREATE TABLE IF NOT EXISTS amendments(id INTEGER PRIMARY KEY,cid TEXT REFERENCES cases, file INTEGER REFERENCES files, object TEXT, impact TEXT, actor TEXT, at TEXT, result TEXT, resolved_by TEXT);
 CREATE TABLE IF NOT EXISTS attachments_checked(calc INTEGER REFERENCES calculations, document INTEGER REFERENCES files, PRIMARY KEY(calc,document));
+CREATE TABLE IF NOT EXISTS payee_rights(
+ id INTEGER PRIMARY KEY, calc INTEGER NOT NULL REFERENCES calculations, participant INTEGER NOT NULL REFERENCES participants,
+ file INTEGER NOT NULL REFERENCES files, share TEXT NOT NULL, actor TEXT NOT NULL REFERENCES users, at TEXT NOT NULL,
+ reason TEXT NOT NULL, revoked TEXT, revoked_by TEXT REFERENCES users, revocation TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_right ON payee_rights(calc,participant) WHERE revoked IS NULL;
+CREATE TABLE IF NOT EXISTS allocation_rights(
+ allocation INTEGER PRIMARY KEY REFERENCES allocations, entitlement INTEGER NOT NULL UNIQUE REFERENCES payee_rights
+);

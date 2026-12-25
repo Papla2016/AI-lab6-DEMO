@@ -123,6 +123,73 @@ def approved(db, c):
     return calc
 
 
+def rights(db, c):
+    return rows(db, """SELECT r.*, p.person, p.role, p.since, p.until_date, p.basis
+             FROM payee_rights r JOIN participants p ON p.id=r.participant
+             JOIN calculations x ON r.calc=x.id
+             WHERE p.cid=x.cid AND x.cid=? AND x.stage=? ORDER BY r.id""", c["id"], c["stage"])
+
+
+def valid_person(db, c, person):
+    today = now()[:10]
+    return (person["role"] in ("Получатель", "Выгодоприобретатель", "Представитель")
+            and person["since"] <= today
+            and (not person["until_date"] or person["until_date"] >= today)
+            and (person["role"] != "Представитель" or (
+                person["until_date"] and not row(db, "SELECT 1 FROM revocations WHERE cid=? AND stage=?",
+                                               c["id"], c["stage"]))))
+
+
+@action("grant_right", "manager")
+def grant_right(db, u, c, p):
+    calc = approved(db, c)
+    person = row(db, "SELECT * FROM participants WHERE cid=? AND id=?",
+                 c["id"], field(p, "participant"))
+    check(person and valid_person(db, c, person), "Нет действующего полномочия на получение")
+    document = field(p, "file")
+    check(row(db, """SELECT 1 FROM attachments_checked a JOIN files f ON f.id=a.document
+                     WHERE a.calc=? AND a.document=? AND f.cid=?""",
+              calc["id"], document, c["id"]), "Нужен проверенный документ этого расчёта")
+    share = number(p.get("share"), 1)
+    check(share > 0, "Доля должна быть положительной")
+    active = [r for r in rights(db, c) if not r["revoked"] and r["calc"] == calc["id"]]
+    check(not any(r["person"] == person["person"] for r in active), "Право уже подтверждено")
+    check(share + sum(number(r["share"]) for r in active) <= 1, "Сумма прав превысит 100%")
+    rid = db.execute("""INSERT INTO payee_rights(calc,participant,file,share,actor,at,reason)
+                        VALUES(?,?,?,?,?,?,?)""",
+                     (calc["id"], person["id"], document, str(share), u["login"], now(),
+                      field(p, "reason"))).lastrowid
+    return {"id": rid, "note": f"Право №{rid} · расчёт №{calc['id']}"}
+
+
+@action("revoke_right", "manager", closed=True)
+def revoke_right(db, u, c, p):
+    check(type(p.get("id")) is int, "Номер права")
+    check(db.execute("""UPDATE payee_rights SET revoked=?,revoked_by=?,revocation=?
+                        WHERE id=? AND revoked IS NULL AND calc IN
+                        (SELECT id FROM calculations WHERE cid=? AND stage=?)""",
+                     (now(), u["login"], field(p, "reason"), p["id"], c["id"], c["stage"])).rowcount,
+          "Нет действующего права")
+    return {"note": f"Отозвано право №{p['id']}"}
+
+
+def require_right(db, c, calc, name, share, rid):
+    right = next((r for r in rights(db, c) if str(r["id"]) == str(rid)), None)
+    check(right and right["calc"] == calc and right["person"] == name
+          and number(right["share"]) == share and not right["revoked"]
+          and valid_person(db, c, right),
+          "Право получателя отсутствует, отозвано или не соответствует доле")
+    return right
+
+
+def check_allocation(db, c, allocation, recipient):
+    a = row(db, """SELECT a.*, ar.entitlement FROM allocations a
+                   JOIN allocation_rights ar ON ar.allocation=a.id WHERE a.id=?""", allocation)
+    check(a and a["recipient"] == recipient and a["calc"] == approved(db, c)["id"],
+          "Распределение без подтверждённого основания. Требуется разбор")
+    return require_right(db, c, a["calc"], recipient, number(a["share"]), a["entitlement"])
+
+
 @action("allocate", "finance")
 def allocate(db, u, c, p):
     calc = approved(db, c)
@@ -152,10 +219,12 @@ def allocate(db, u, c, p):
             "Нужны разные получатели с положительной суммой",
         )
         names.add(name)
-        db.execute(
+        right = require_right(db, c, calc["id"], name, share, part.get("right"))
+        aid = db.execute(
             "INSERT INTO allocations(calc,recipient,basis,share,amount,actor) VALUES(?,?,?,?,?,?)",
-            (calc["id"], name, field(part, "basis"), str(share), amt, u["login"]),
-        )
+            (calc["id"], name, right["basis"], str(share), amt, u["login"]),
+        ).lastrowid
+        db.execute("INSERT INTO allocation_rights VALUES(?,?)", (aid, right["id"]))
     return {"amounts": amounts, "note": f"Остаток последней доле {diff} коп."}
 
 
@@ -169,6 +238,8 @@ def find_order(db, c, p):
         c["stage"],
     )
     check(o, "Распоряжение недоступно")
+    if o["allocation"]:
+        check_allocation(db, c, o["allocation"], o["recipient"])
     return o
 
 
@@ -244,6 +315,7 @@ def order(db, u, c, p):
         approved(db, c)["id"],
     )
     check(a, "Выберите подтверждённую долю")
+    check_allocation(db, c, a["id"], a["recipient"])
     used = row(
         db,
         "SELECT coalesce(sum(amount),0) FROM orders WHERE allocation=? AND state NOT IN ('Заменено','Отказ')",
@@ -454,6 +526,9 @@ def financial(db, u, c, out):
     if u["role"] in ("expert", "intake"):
         return
     cid = c["id"]
+    out["rights"] = rights(db, c)
+    for right in out["rights"]:
+        right["valid"] = bool(not right["revoked"] and valid_person(db, c, right))
     out["bills"] = rows(
         db,
         "SELECT b.*,o.state FROM bills b LEFT JOIN orders o ON o.id=b.oid WHERE b.cid=? OR b.other=?",
