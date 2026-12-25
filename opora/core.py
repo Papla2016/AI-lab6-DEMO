@@ -123,10 +123,14 @@ def init(home):
             audit(db, "intake", cid, "Регистрация", "Учебный пакет А.17")
 
 
-@contextmanager
 def tx(request, write=True):
+    return connect(request.app.state.home, write)
+
+
+@contextmanager
+def connect(home, write=True):
     with (
-        closing(sqlite3.connect(request.app.state.home / "base.db", timeout=10)) as db,
+        closing(sqlite3.connect(home / "base.db", timeout=10)) as db,
         db,
     ):
         db.row_factory = sqlite3.Row

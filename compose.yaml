@@ -1,0 +1,51 @@
+name: opora-demo
+x-service: &base
+  image: opora-demo:local
+  build: .
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+
+services:
+  bank:
+    <<: *base
+    command: ["python", "-m", "uvicorn", "bank_mock.app:app", "--host", "0.0.0.0", "--port", "8090", "--no-access-log"]
+    environment:
+      BANK_HOME: /data
+    volumes:
+      - bank_data:/data
+    networks: [mock]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health',timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  opora:
+    <<: *base
+    ports:
+      - "127.0.0.1:${OPORA_PORT:-8017}:8017"
+    environment:
+      OPORA_HOME: /data/demo
+      OPORA_MOCK_BANK: http://bank:8090
+    depends_on:
+      bank:
+        condition: service_healthy
+    networks: [default, mock]
+    volumes:
+      - case_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8017/api/health',timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      start_period: 90s
+      retries: 5
+networks:
+  mock:
+    internal: true
+volumes:
+  bank_data:
+  case_data:

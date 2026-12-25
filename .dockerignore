@@ -1,0 +1,17 @@
+**
+!requirements.txt
+!opora/
+!opora/*.py
+!opora/schema.sql
+!bank_mock/
+!bank_mock/*.py
+!static/
+!static/*.html
+!static/*.js
+!static/*.css
+!checks/
+!checks/__init__.py
+!checks/calendar17.py
+!checks/package.py
+!checks/demo_workspace.py
+!checks/start_demo.py

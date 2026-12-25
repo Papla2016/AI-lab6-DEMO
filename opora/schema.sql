@@ -71,3 +71,17 @@ CREATE INDEX IF NOT EXISTS calc_case ON calculations(cid,stage);
 CREATE INDEX IF NOT EXISTS receipts_case ON receipts(cid);
 CREATE INDEX IF NOT EXISTS case_scope ON cases(dept,status);
 CREATE INDEX IF NOT EXISTS case_time ON cases(dept,received);
+CREATE TABLE IF NOT EXISTS bank_queue(
+ oid INTEGER PRIMARY KEY REFERENCES orders, scenario TEXT NOT NULL, state TEXT NOT NULL,
+ created TEXT NOT NULL, last_attempt TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+ accepted INTEGER NOT NULL DEFAULT 0, processed INTEGER NOT NULL DEFAULT 0, error TEXT,
+ retry_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS queued_bank ON bank_queue(state,retry_at);
+CREATE TABLE IF NOT EXISTS bank_attempts(
+ id INTEGER PRIMARY KEY, oid INTEGER NOT NULL REFERENCES orders, at TEXT NOT NULL, result TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bank_returns(
+ oid INTEGER PRIMARY KEY REFERENCES orders, amount INTEGER NOT NULL CHECK(amount>0),
+ reference TEXT UNIQUE NOT NULL, effective TEXT NOT NULL, registered TEXT NOT NULL
+);

@@ -909,6 +909,15 @@ function finance() {
         "Перенести резерв",
       ) +
       "</details>";
+  if (me.paused) html += '<p class="note">После восстановления отправка приостановлена до сверки.</p>';
+  if (c.exchange.length) {
+    html += box("Обмен с банком · MOCK", table(
+      ["Документ", "Состояние", "Обращений", "Результатов", "Последняя проверка · UTC", "Ошибка"],
+      c.exchange.map(x => ["№" + x.oid, x.state, x.attempts, x.processed, date(x.last_attempt), x.error])) +
+      btn("refresh", "Обновить статус обмена"));
+  }
+  if (c.returns.length) html += box("Возвраты банка", table(["Документ", "Сумма", "Дата", "Подтверждение"],
+      c.returns.map(x => ["№" + x.oid, rub(x.amount), x.effective, x.reference])));
   for (const task of c.tasks.filter((t) => !t.resolution))
     html += box(
       task.title,
@@ -970,10 +979,13 @@ function finance() {
           o.creator === me.login
             ? "<p>Нужен другой финансовый специалист для проверки</p>"
             : form("verify", key, "Подтвердить реквизиты");
-      if (["Готово", "Отправлено"].includes(o.state))
+      if (!me.paused && (o.state === "Готово" || (!me.bank_async && o.state === "Отправлено")))
         controls += form(
           "send",
-          key,
+          key + (me.bank_async ? grid(select("scenario", "Сценарий банка · MOCK", [
+            ["paid", "Исполнение"], ["delayed", "Задержка · 30 с"],
+            ["declined", "Отказ"], ["duplicate", "Повтор подтверждения"], ["returned", "Исполнение и возврат"]
+          ])) : ""),
           o.sent
             ? "Повторить отправку с тем же ключом"
             : "Отправить в банк · MOCK",
@@ -987,7 +999,7 @@ function finance() {
             "Выпустить замену",
           ) +
           "</details>";
-      if (["Отправлено", "Проведено"].includes(o.state))
+      if (!me.bank_async && ["Отправлено", "Проведено"].includes(o.state))
         controls +=
           "<details " +
           (o.paid ? "" : "open") +

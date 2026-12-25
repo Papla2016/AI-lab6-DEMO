@@ -1,0 +1,11 @@
+# Optional corporate HTTPS proxy trust. The public CA bundle is mounted only at build time.
+services:
+  opora:
+    build:
+      secrets: [ca_bundle]
+  bank:
+    build:
+      secrets: [ca_bundle]
+secrets:
+  ca_bundle:
+    file: ${OPORA_CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}

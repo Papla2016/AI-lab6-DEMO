@@ -48,7 +48,7 @@ def archive(cid: str, r: Request):
             "event", "received", "event_from", "event_to", "contact", "sample", "deductible",
             "files", "participants", "amendments", "policy", "acts", "calcs", "rights",
             "bills", "balances", "ledger", "orders", "closings", "reviews", "letters",
-            "allocations", "messages", "disputes", "revocations", "recoveries", "receipts", "reports",
+            "allocations", "messages", "returns", "disputes", "revocations", "recoveries", "receipts", "reports",
         }
         data = {field: value for field, value in data.items() if field in allowed}
         data["excluded"] = [
@@ -162,6 +162,9 @@ def restore(src, dst):
         shutil.copyfile(src / name, dst / name)
     if not (dst / "base.db").is_file():
         raise ValueError("Нет базы")
+    with closing(sqlite3.connect(dst / "base.db")) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bank_queue'").fetchone() and db.execute("SELECT 1 FROM bank_queue").fetchone():
+            (dst / "exchange.paused").touch()
     return validate(dst)
 
 

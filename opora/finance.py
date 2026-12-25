@@ -421,7 +421,7 @@ def bank(db, u, c, p):
     check(o, "Распоряжение недоступно")
     ref = field(p, "reference", 80)
     state = field(p, "result")
-    check(state in ("Проведено", "Отказ"), "Неизвестный ответ")
+    check(state in ("Проведено", "Отказ", "Возврат"), "Неизвестный ответ")
     amount = cents(p.get("amount"))
     currency = field(p, "currency")
     version = field(p, "version")
@@ -432,7 +432,14 @@ def bank(db, u, c, p):
     if prev and prev["payload"] == body:
         return {"duplicate": True, "note": "Повтор · " + prev["result"]}
     valid = amount == o["amount"] and currency == "RUB" and version == str(o["version"])
-    if prev or not valid or o["state"] != "Отправлено":
+    if (state == "Возврат" and valid and not prev and o["state"] == "Проведено"
+        and not row(db, "SELECT 1 FROM bank_returns WHERE oid=?", o["id"])):
+        db.execute("INSERT INTO bank_returns VALUES(?,?,?,?,?)", (o["id"], amount, ref, effective, now()))
+        db.execute("INSERT INTO messages(reference,oid,payload,result,at) VALUES(?,?,?,?,?)",
+                   (ref, o["id"], body, state, now()))
+        result = dispute(db, c, o["id"], "Возврат банка · проверить дальнейшее решение")
+        return {"note": result["note"]}
+    if prev or not valid or o["state"] != "Отправлено" or state == "Возврат":
         result = "Противоречие или несовпадение данных"
         db.execute(
             "INSERT INTO messages(reference,oid,payload,result,at) VALUES(?,?,?,?,?)",
@@ -555,6 +562,11 @@ def financial(db, u, c, out):
         cid,
         c["stage"],
     )
+    out["exchange"] = rows(db, """SELECT q.oid,q.scenario,q.state,q.attempts,q.last_attempt,
+                                 q.error,q.processed FROM bank_queue q JOIN orders o ON o.id=q.oid
+                                 WHERE o.cid=? ORDER BY q.oid""", cid)
+    out["returns"] = rows(db, """SELECT b.* FROM bank_returns b JOIN orders o ON o.id=b.oid
+                                WHERE o.cid=? ORDER BY b.oid""", cid)
     out["messages"] = rows(
         db,
         "SELECT id,reference,oid,result,at FROM messages WHERE oid IN (SELECT id FROM orders WHERE cid=?)",

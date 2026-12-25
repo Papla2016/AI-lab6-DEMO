@@ -7,7 +7,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import finance, review  # noqa: F401 — register action handlers
+from . import exchange, finance, review  # noqa: F401 — register action handlers
 from .archive import api_archive
 from .workplace import work_api
 from .claims import api_claims, latest, verified_files, verify_material
@@ -36,14 +36,16 @@ api.include_router(work_api)
 api.include_router(api_claims)
 
 
-def create(home):
+def create(home, bank_url=None):
     @asynccontextmanager
     async def lifespan(app):
         init(app.state.home)
-        yield
+        async with exchange.worker(app.state.home, app.state.bank_url):
+            yield
 
     instance = FastAPI(title="Опора дома", lifespan=lifespan)
     instance.state.home = Path(home)
+    instance.state.bank_url = bank_url
 
     @instance.middleware("http")
     async def protect(request, call_next):
@@ -66,6 +68,13 @@ def create(home):
     instance.include_router(api)
     instance.mount("/", StaticFiles(directory=ROOT.parent / "static", html=True))
     return instance
+
+
+@api.get("/health")
+def health(r: Request):
+    with tx(r, False) as db:
+        db.execute("SELECT id FROM cases LIMIT 1").fetchone()
+    return {"status": "ok", "mode": "MOCK"}
 
 
 class Login(BaseModel):
@@ -113,6 +122,8 @@ def me(r: Request):
         return {
             **u,
             "roles": ROLES,
+            "bank_async": bool(r.app.state.bank_url),
+            "paused": (r.app.state.home / "exchange.paused").exists(),
             "users": rows(db, "SELECT login,role,active FROM users")
             if u["role"] == "admin"
             else [],
@@ -238,6 +249,13 @@ def command(cid: str, op: str, p: dict, r: Request):
             allow(u, *roles)
             if u["role"] == "adjuster" and op != "complete":
                 check(c["owner"] == actor, "Дело назначено другому урегулировщику", 403)
+            if op == "bank":
+                check(not r.app.state.bank_url and not row(db, "SELECT 1 FROM bank_queue WHERE oid=?",
+                      p.get("id") if type(p.get("id")) is int else None),
+                      "Результат ожидается от эмулятора", 403)
+            if op == "send":
+                check(not (r.app.state.home / "exchange.paused").exists(),
+                      "После восстановления необходимо сверить банк", 409)
             if op == "order":
                 header = r.headers.get("Idempotency-Key")
                 if header is not None:
@@ -268,6 +286,8 @@ def command(cid: str, op: str, p: dict, r: Request):
                     check(document, "Нужен материал дела")
                     verify_material(r.app.state.home, document)
             result = fn(db, u, c, p) or {}
+            if op == "send" and r.app.state.bank_url:
+                exchange.enqueue(db, c, p)
             if op == "approve":
                 verified_files(
                     db, c, r.app.state.home, latest(db, "calculations", c)["id"]
@@ -285,4 +305,4 @@ def command(cid: str, op: str, p: dict, r: Request):
         raise
 
 
-app = create(os.getenv("OPORA_HOME", "var"))
+app = create(os.getenv("OPORA_HOME", "var"), os.getenv("OPORA_MOCK_BANK"))
