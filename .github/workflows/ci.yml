@@ -1,0 +1,30 @@
+name: Regression
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt playwright==1.62.0
+      - run: |
+          python -m playwright install --with-deps chromium
+          python -c "from playwright.sync_api import sync_playwright; print('CHROMIUM=' + sync_playwright().start().chromium.executable_path)" >> "$GITHUB_ENV"
+      - run: node --check static/app.js && node --check static/workplace.js
+      - run: python -m unittest -v
+      - run: bash checks/run_browser.sh
+      - run: |
+          docker compose build opora
+          docker compose up --no-build -d --wait --wait-timeout 180
+          python -m checks.compose_smoke
+      - if: always()
+        run: docker compose stop

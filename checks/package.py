@@ -3,7 +3,9 @@
 import hashlib
 import json
 import os
-import sys
+import argparse
+from datetime import datetime, UTC
+from uuid import uuid4
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -22,7 +24,7 @@ SCHEDULES = {
 
 def populate(home):
     home.mkdir(mode=0o700)
-    manifest = {"version": "А.17/1", "cases": {}}
+    manifest = {"version": "А.17/2", "cases": {}}
     with april(), TestClient(create(home)) as client:
 
         def login(login):
@@ -89,20 +91,41 @@ def populate(home):
             )
             assert calc["total"] == sum(schedule) * 100
             shares = ["0.625", "0.375"] if cid == "CL17002" else ["1"]
-            roles = ["Страхователь", "Собственник", "Заявитель", "Представитель",
-                     "Выгодоприобретатель", "Получатель"]
+            roles = [
+                "Страхователь",
+                "Собственник",
+                "Заявитель",
+                "Представитель",
+                "Выгодоприобретатель",
+                "Получатель",
+            ]
             for role in roles:
-                run("participant", role=role, person=f"{role} {cid}",
-                    basis="Соглашение А.17", since="2027-01-01", until="2035-12-31")
+                run(
+                    "participant",
+                    role=role,
+                    person=f"{role} {cid}",
+                    basis="Соглашение А.17",
+                    since="2027-01-01",
+                    until="2035-12-31",
+                )
             login("manager")
             run("approve", reason="Контрольный пример")
             snap = snapshot()
             assert {p["role"] for p in snap["participants"]} == set(roles)
             parts = []
-            for participant, share in zip(snap["participants"][-len(shares):], shares):
-                right = run("grant_right", participant=str(participant["id"]),
-                            file=str(snap["files"][0]["id"]), share=share, reason="Соглашение А.17")
-                parts.append(dict(recipient=participant["person"], right=right["id"], share=share))
+            for participant, share in zip(snap["participants"][-len(shares) :], shares):
+                right = run(
+                    "grant_right",
+                    participant=str(participant["id"]),
+                    file=str(snap["files"][0]["id"]),
+                    share=share,
+                    reason="Соглашение А.17",
+                )
+                parts.append(
+                    dict(
+                        recipient=participant["person"], right=right["id"], share=share
+                    )
+                )
             login("finance")
             run("allocate", parts=parts)
             invoices = []
@@ -148,7 +171,31 @@ def populate(home):
             record = snapshot()
             assert record["balances"][0]["value"] == 0
             assert record["files"][0]["sha"] == hashlib.sha256(data).hexdigest()
+            old = record["calcs"][0]
+            limits = old["exposure"]
+            gross = sum(line["amount"] for line in old["body"])
+            fee = min(gross, limits["remaining_fee"])
+            total = min(gross - fee, max(0, limits["ceiling"] - limits["committed"]))
+            assert (gross, fee, total) == (loss * 100, deductible * 100, calc["total"])
+            assert old["documents"] == [record["files"][0]["id"]]
+            assert old["act"] == record["acts"][0]["id"]
+            paid = -sum(
+                line["amount"] for line in record["ledger"] if line["kind"] == "Оплата"
+            )
+            assert paid == total and [o["amount"] for o in record["orders"]] == [
+                s * 100 for s in schedule
+            ]
+            assert all(o["state"] == "Проведено" for o in record["orders"])
             manifest["cases"][cid] = {
+                "property": record["property"],
+                "paid": paid,
+                "formula": {
+                    "version": "RUB-1",
+                    "gross": gross,
+                    "fee": fee,
+                    "total": total,
+                    "inputs": limits,
+                },
                 "schedule": schedule,
                 "participants": record["participants"],
                 "files": record["files"],
@@ -163,5 +210,53 @@ def populate(home):
     print("Проверено", list(manifest["cases"]), home)
 
 
+def reset(series):
+    """Atomic switch for an offline, dedicated series on a POSIX host."""
+    from fcntl import LOCK_EX, LOCK_NB, flock
+
+    marker = series / ".opora-package"
+    current = series / "current"
+    if not series.exists():
+        series.mkdir(mode=0o700)
+        marker.write_text("A17")
+    if (
+        series.is_symlink()
+        or marker.is_symlink()
+        or not marker.is_file()
+        or marker.read_text() != "A17"
+    ):
+        raise ValueError("Укажите отдельный каталог для серии пакетов")
+    with marker.open("rb") as lock:
+        flock(lock, LOCK_EX | LOCK_NB)
+        previous = None
+        if current.is_symlink():
+            previous = os.readlink(current)
+            if (
+                Path(previous).name != previous
+                or not previous.startswith("run-")
+                or not (current / "reset.json").is_file()
+            ):
+                raise ValueError("Нарушена ссылка на текущий пакет")
+        elif current.exists():
+            raise ValueError("Занят путь current")
+        batch = series / ("run-" + uuid4().hex)
+        populate(batch)
+        log = {
+            "at": datetime.now(UTC).isoformat(),
+            "previous": previous,
+            "batch": batch.name,
+            "sha256": hashlib.sha256((batch / "package.json").read_bytes()).hexdigest(),
+        }
+        (batch / "reset.json").write_text(json.dumps(log, indent=2))
+        link = series / ("." + batch.name)
+        link.symlink_to(batch.name, target_is_directory=True)
+        link.replace(current)
+        return batch
+
+
 if __name__ == "__main__":
-    populate(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--reset", action="store_true")
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    (reset if args.reset else populate)(args.directory)
