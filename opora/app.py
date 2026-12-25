@@ -14,6 +14,7 @@ from .claims import api_claims, latest, verified_files, verify_material
 from .core import (
     ROLES,
     ROOT,
+    ReadPool,
     USERS,
     actions,
     allow,
@@ -40,8 +41,12 @@ def create(home, bank_url=None):
     @asynccontextmanager
     async def lifespan(app):
         init(app.state.home)
-        async with exchange.worker(app.state.home, app.state.bank_url):
-            yield
+        app.state.readers=ReadPool(app.state.home)
+        try:
+            async with exchange.worker(app.state.home, app.state.bank_url):
+                yield
+        finally:
+            app.state.readers.close()
 
     instance = FastAPI(title="Опора дома", lifespan=lifespan)
     instance.state.home = Path(home)
@@ -148,7 +153,6 @@ def queue(r: Request, q: str = ""):
         if u["role"] == "admin":
             return []
         # Keep the queue bounded. The exact case lookup uses the primary key.
-        db.create_function("fold", 1, lambda text: (text or "").casefold())
         allow_contact = u["role"] not in ("expert", "control")
         return [
             summary(c, u)
@@ -181,7 +185,6 @@ def registry(
     with tx(r, False) as db:
         u = user(db, r)
         allow(u, "intake", "adjuster", "expert", "manager", "finance", "control", "lawyer")
-        db.create_function("fold", 1, lambda text: (text or "").casefold())
         scope = "dept=? AND (? != 'expert' OR expert=?)"
         base = (u["dept"], u["role"], u["login"])
         counts = rows(

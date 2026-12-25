@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
+from queue import LifoQueue, Empty
 
 from fastapi import HTTPException
 
@@ -123,8 +124,40 @@ def init(home):
             audit(db, "intake", cid, "Регистрация", "Учебный пакет А.17")
 
 
+class ReadPool:
+    """Exclusive checkout. Each request gets a new WAL snapshot and verifies its own session."""
+
+    def __init__(self,home,size=8):
+        self.ready=LifoQueue(maxsize=size)
+        url=(home/"base.db").resolve().as_uri()+"?mode=ro"
+        for _ in range(size):
+            db=sqlite3.connect(url,uri=True,check_same_thread=False,timeout=10)
+            db.row_factory=sqlite3.Row
+            db.execute("PRAGMA query_only=ON")
+            db.create_function("fold",1,lambda text:(text or "").casefold(),deterministic=True)
+            self.ready.put(db)
+
+    @contextmanager
+    def transaction(self):
+        try:
+            db=self.ready.get(timeout=10)
+        except Empty:
+            raise HTTPException(503,"Запросы к реестру заняты. Повторите позже")
+        try:
+            with db:
+                db.execute("BEGIN")
+                yield db
+        finally:
+            self.ready.put(db)
+
+    def close(self):
+        while not self.ready.empty():
+            self.ready.get_nowait().close()
+
+
 def tx(request, write=True):
-    return connect(request.app.state.home, write)
+    state=request.app.state
+    return connect(state.home) if write else state.readers.transaction()
 
 
 @contextmanager

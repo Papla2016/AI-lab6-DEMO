@@ -164,7 +164,6 @@ def register(view: str, r: Request, q: str = Query("", max_length=200),
         args = dict(dept=u["dept"], role=u["role"], actor=u["login"], today=now()[:10],
                     start=start.isoformat() if start else None, end=end.isoformat() if end else None,
                     q=q.strip().casefold(), state=state, limit=size, offset=(page-1)*size)
-        db.create_function("fold", 1, lambda x: (x or "").casefold())
         extra = {"documents": "name", "tasks": "title", "payments": "recipient",
                  "approvals": "author", "portfolio": "owner"}[view]
         base = SCOPE + ", entries AS (" + SOURCES[view] + ") "
