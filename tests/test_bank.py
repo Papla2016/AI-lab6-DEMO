@@ -186,3 +186,54 @@ class Bank(unittest.TestCase):
         self.assertEqual(report["totals"]["Оплачено"], 7000000)
         self.assertEqual(report["totals"]["Возвращено банком"], 7000000)
         self.assertEqual(report["totals"]["Возмещение"], 17500000)
+
+    def test_return_pending_closure(self):
+        self.initialize()
+        self.queue("returned",245000)
+        self.tick()
+        self.clock+=3
+        self.tick()
+        w=self.w
+        self.assertEqual(w.detail()["orders"][0]["state"],"Проведено")
+        self.assertNotEqual(w.detail()["exchange"][0]["state"],"Завершено")
+        w.login("adjuster")
+        w.do("close",422,reason="Ожидается результат")
+        self.clock+=5
+        self.tick()
+        w.do("close",422,reason="Ожидается разбор")
+        self.assertTrue(w.detail()["returns"])
+
+    def test_bad_account_rejected_at_source(self):
+        self.initialize()
+        w=self.w
+        w.do("order",422,allocation=w.aid,amount=1000,account="TEST-",intent="reject")
+        oid=w.issue(1000)
+        w.do("replace",422,id=oid,account="TEST-",reason="Пустые реквизиты")
+        self.assertEqual(w.detail()["orders"][0]["state"],"Проверка")
+
+    def test_restore_refuses_damaged_bundle(self):
+        from opora.archive import backup,restore
+        self.initialize()
+        self.queue("paid")
+        src, dst = self.store / "copy", self.store / "dr"
+        backup(self.w.home,src)
+        next((src/"files").iterdir()).write_bytes(b"modified")
+        with self.assertRaises(ValueError):
+            restore(src,dst)
+        self.assertFalse(dst.exists())
+
+    def test_reply_history_regression_blocks_resume(self):
+        from opora.archive import backup,restore
+        from opora.exchange import reconcile
+        self.initialize()
+        self.queue("paid")
+        self.tick()
+        self.clock+=60
+        self.tick()
+        src, dst = self.store / "copy", self.store / "dr"
+        backup(self.w.home,src)
+        restore(src,dst)
+        self.clock-=60
+        report=reconcile(dst,self.bank,resume=True)
+        self.assertFalse(report["resumed"])
+        self.assertTrue((dst/"exchange.paused").exists())

@@ -146,6 +146,16 @@ def backup(src, dst):
 
 
 def restore(src, dst):
+    if dst.exists() or dst.is_symlink():
+        raise FileExistsError(dst)
+    with tempfile.TemporaryDirectory(dir=dst.parent) as tmp:
+        pending = Path(tmp) / "restoring"
+        result = restore_copy(src,pending)
+        pending.rename(dst)
+        return result
+
+
+def restore_copy(src,dst):
     manifest = json.loads((src / "snapshot.json").read_text())
     dst.mkdir(mode=0o700)
     (dst / "files").mkdir()
@@ -157,9 +167,11 @@ def restore(src, dst):
             or any(x not in "abcdef0123456789" for x in h)
         ):
             raise ValueError("Недопустимый путь")
-        if sha(src / name) != h:
+        if (src / name).is_symlink() or sha(src / name) != h:
             raise ValueError("Нарушена целостность копии")
         shutil.copyfile(src / name, dst / name)
+        if sha(dst/name) != h:
+            raise ValueError("Копия изменилась во время восстановления")
     if not (dst / "base.db").is_file():
         raise ValueError("Нет базы")
     # Even an empty local outbox can be missing transactions after the snapshot.

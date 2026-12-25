@@ -273,7 +273,7 @@ def issue(
     reason="По утверждённому расчёту",
 ):
     check(
-        account.startswith("TEST-") and len(account) <= 50,
+        account.startswith("TEST-") and 5 < len(account) <= 50 and account.isprintable(),
         "Нужна учебная ссылка TEST-…",
     )
     oid = db.execute(
@@ -542,6 +542,10 @@ def close(db, u, c, p):
     calc = final_calc(db,c)
     obligation = calc["total"] if decision(db,calc)["verdict"]=="approved" else 0
     cid = c["id"]
+    check(not row(db,"""SELECT 1 FROM bank_queue q JOIN orders o ON o.id=q.oid
+                    LEFT JOIN bills b ON b.oid=o.id
+                    WHERE (o.cid=? OR b.other=?) AND q.state!='Завершено'""",cid,cid),
+          "Обмен с банком ещё не завершён")
     check(
         not row(
             db,

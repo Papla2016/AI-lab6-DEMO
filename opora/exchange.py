@@ -1,5 +1,6 @@
 """Transactional outbox to the isolated banking simulator. Local polling only."""
 import asyncio
+import json
 import logging
 import sqlite3
 import time
@@ -48,8 +49,27 @@ def record_attempt(db, oid, result):
     db.execute("INSERT INTO bank_attempts(oid,at,result) VALUES(?,?,?)", (oid, now(), result))
 
 
+def matches_history(db,job,status):
+    events = status.get("events")
+    if not isinstance(events,list) or len(events)<job["processed"]:
+        return False
+    if job["state"]=="Завершено" and (not status["complete"] or job["processed"]!=len(events)):
+        return False
+    for event in events[:job["processed"]]:
+        if not isinstance(event,dict):
+            return False
+        msg=row(db,"SELECT * FROM messages WHERE oid=? AND reference=?",job["oid"],event.get("reference"))
+        if not msg:
+            return False
+        stored=json.loads(msg["payload"])
+        if (stored[4],stored[5]) != (event.get("result"),event.get("effective")):
+            return False
+    return True
+
+
 def apply_events(db, oid, status):
     job = row(db, "SELECT * FROM bank_queue WHERE oid=?", oid)
+    check(matches_history(db,job,status),"Изменился журнал результатов банка")
     if job["state"] not in ACTIVE:
         return
     c = row(db, "SELECT c.* FROM cases c JOIN orders o ON o.cid=c.id WHERE o.id=?", oid)
@@ -191,6 +211,10 @@ def reconcile(home, client, *, resume=False):
             statuses[local["id"]] = status
     with connect(home) as db:
         for oid, status in statuses.items():
+            job=row(db,"SELECT * FROM bank_queue WHERE oid=?",oid)
+            if not matches_history(db,job,status):
+                unknown+=1
+                continue
             apply_events(db, oid, status)
         unresolved = row(db, "SELECT count(*) FROM bank_queue WHERE state='Разбор'")[0]
         confirmed = row(db, "SELECT count(*) FROM orders o JOIN bank_queue q ON q.oid=o.id "
