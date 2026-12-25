@@ -462,6 +462,12 @@ function overview() {
       }),
     );
   const p = c.policy;
+  if (!p && is("manager"))
+    html += box("Связать с событием", form("link_event", grid(
+      input("source", "Номер связанного дела") + reason()), "Подтвердить связь"));
+  if (c.event_history.length)
+    html += box("Связи событий", table(["Было", "Стало", "Дело", "Основание", "Автор"],
+      c.event_history.map(h => [h.previous, h.current, h.source, h.reason, h.actor])));
   if (p)
     html += box(
       "Снимок договора · MOCK",
@@ -472,6 +478,9 @@ function overview() {
         Риск: p.risk,
         Объекты: p.objects.join(", "),
         Лимит: rub(p.limit),
+        "Уже признано по договору": rub(c.exposure.committed),
+        "Свободный лимит": rub(c.exposure.ceiling - c.exposure.committed),
+        "Остаток франшизы по событию": rub(c.exposure.remaining_fee),
         Франшиза: rub(p.deductible),
         Выгодоприобретатель: p.beneficiary,
         Основание: p.reason,
@@ -486,6 +495,7 @@ function overview() {
           "policy",
           grid(
             input("number", "Договор", "P-" + cid) +
+              tick("shared", "Договор связанного дела того же события") +
               (!c.event_from
                 ? input("date", "Уточнённая дата", "", "date")
                 : "") +
@@ -809,6 +819,7 @@ function calculate() {
               Франшиза: rub(x.fee),
               Итог: rub(x.total),
               Изменение: rub(x.delta),
+              ...(x.exposure ? {"Лимит до расчёта": rub(x.exposure.ceiling - x.exposure.committed)} : {}),
               Решение: x.decision
                 ? (x.decision.verdict === "approved"
                     ? "Утверждено"
@@ -1221,6 +1232,7 @@ root.addEventListener("submit", async (e) => {
         data.position = +data.position;
       }
       if (data.confirm) data.confirm = true;
+      if (data.shared) data.shared = true;
       if (data.compared) data.compared = true;
       if (["act", "calculate", "allocate"].includes(op)) {
         data[op === "allocate" ? "parts" : "lines"] = [

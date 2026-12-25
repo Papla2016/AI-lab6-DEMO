@@ -85,3 +85,19 @@ CREATE TABLE IF NOT EXISTS bank_returns(
  oid INTEGER PRIMARY KEY REFERENCES orders, amount INTEGER NOT NULL CHECK(amount>0),
  reference TEXT UNIQUE NOT NULL, effective TEXT NOT NULL, registered TEXT NOT NULL
 );
+-- Older workspaces stored one unique policy number per case. Keep the original table for migration.
+CREATE TABLE IF NOT EXISTS case_contracts(
+ cid TEXT PRIMARY KEY REFERENCES cases, number TEXT NOT NULL, version TEXT NOT NULL,
+ body TEXT NOT NULL, at TEXT NOT NULL
+);
+INSERT OR IGNORE INTO case_contracts(cid,number,version,body,at) SELECT cid,number,version,body,at FROM policies;
+CREATE INDEX IF NOT EXISTS contracts_number ON case_contracts(number);
+CREATE INDEX IF NOT EXISTS cases_event ON cases(event);
+CREATE TABLE IF NOT EXISTS event_history(
+ id INTEGER PRIMARY KEY, cid TEXT NOT NULL REFERENCES cases, source TEXT NOT NULL REFERENCES cases,
+ previous TEXT NOT NULL, current TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS exposure(
+ calc INTEGER PRIMARY KEY REFERENCES calculations, number TEXT NOT NULL, prior_gross INTEGER NOT NULL,
+ committed INTEGER NOT NULL, ceiling INTEGER NOT NULL, remaining_fee INTEGER NOT NULL
+);

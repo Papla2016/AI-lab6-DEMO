@@ -143,14 +143,70 @@ def contract_mock(c, key):
     }
 
 
+@action("link_event", "manager")
+def link_event(db, u, c, p):
+    check(not row(db, "SELECT 1 FROM case_contracts WHERE cid=?", c["id"]),
+          "Событие зафиксировано договорным снимком")
+    source = getcase(db, u, field(p, "source"))
+    check(c["event"] != source["event"], "Дела уже относятся к одному событию")
+    check(source["event_from"] and c["event_from"]
+          and c["event_from"] <= source["event_to"] and source["event_from"] <= c["event_to"],
+          "Сначала уточните пересечение дат событий")
+    reason = field(p, "reason")
+    db.execute("""INSERT INTO event_history(cid,source,previous,current,actor,reason,at)
+                  VALUES(?,?,?,?,?,?,?)""",
+               (c["id"], source["id"], c["event"], source["event"], u["login"], reason, now()))
+    change(db, c, event=source["event"])
+    audit(db, u["login"], source["id"], "Связано дело", c["id"])
+    return {"note": f"{c['event']} → {source['event']} · {reason}"}
+
+
+def shared_conditions(db, c, key):
+    # Reuse the confirmed terms, not another claimant's analysis or decision.
+    snap = row(db, """SELECT p.body FROM case_contracts p JOIN cases s ON p.cid=s.id
+        WHERE s.event=? AND s.dept=? AND p.number=? ORDER BY p.at LIMIT 1""",
+               c["event"], c["dept"], key)
+    check(snap, "Нет подтверждённого договора по этому событию и подразделению")
+    terms = json.loads(snap["body"])
+    return {k: terms[k] for k in ("number", "version", "source", "start", "end",
+                                 "objects", "risk", "limit", "used", "deductible",
+                                 "type", "beneficiary")}
+
+
+def exposure(db, c):
+    contract = row(db, "SELECT number,body FROM case_contracts WHERE cid=?", c["id"])
+    terms = json.loads(contract["body"])
+    prior = row(db, """SELECT coalesce(sum(CASE WHEN s.event=? THEN x.gross ELSE 0 END),0) gross,
+          coalesce(sum(x.total),0) committed FROM calculations x
+          JOIN decisions d ON d.calc=x.id JOIN cases s ON s.id=x.cid
+          JOIN case_contracts p ON p.cid=s.id WHERE p.number=? AND d.verdict='approved'""",
+                c["event"], contract["number"])
+    return {"number": contract["number"], "prior_gross": prior["gross"],
+            "committed": prior["committed"] + terms["used"], "ceiling": terms["limit"],
+            "remaining_fee": max(0, terms["deductible"] - prior["gross"])}
+
+
+def priced(gross, limits):
+    fee = min(gross, limits["remaining_fee"])
+    return fee, min(gross - fee, max(0, limits["ceiling"] - limits["committed"]))
+
+
+def verify_exposure(db, c, calc):
+    current = exposure(db, c)
+    original = row(db, "SELECT * FROM exposure WHERE calc=?", calc["id"])
+    check((not original or all(original[k] == v for k, v in current.items()))
+          and priced(calc["gross"], current) == (calc["fee"], calc["total"]),
+          "Изменились обязательства по договору. Нужен новый расчёт", 409)
+
+
 @action("policy", "adjuster")
 def policy(db, u, c, p):
     check(
-        not row(db, "SELECT 1 FROM policies WHERE cid=?", c["id"]),
+        not row(db, "SELECT 1 FROM case_contracts WHERE cid=?", c["id"]),
         "Снимок уже сохранён",
     )
     key = field(p, "number", 80)
-    data = contract_mock(c, key)
+    data = shared_conditions(db, c, key) if p.get("shared") is True else contract_mock(c, key)
     start = c["event_from"] or (day(p.get("date")) if p.get("date") else None)
     end = c["event_to"] or start
     if isinstance(data, dict) and not (
@@ -162,7 +218,7 @@ def policy(db, u, c, p):
         return {"note": data + " · повторите запрос, окончательного решения нет"}
     data.update(reason=field(p, "reason"), author=u["login"])
     db.execute(
-        "INSERT INTO policies VALUES(?,?,?,?,?)",
+        "INSERT INTO case_contracts VALUES(?,?,?,?,?)",
         (c["id"], key, data["version"], encode(data), now()),
     )
     change(db, c, event_from=start, event_to=end, status="Покрытие")
@@ -173,7 +229,7 @@ def policy(db, u, c, p):
 def assign(db, u, c, p):
     editable(db, c)
     check(
-        row(db, "SELECT 1 FROM policies WHERE cid=?", c["id"]), "Нужен снимок договора"
+        row(db, "SELECT 1 FROM case_contracts WHERE cid=?", c["id"]), "Нужен снимок договора"
     )
     name = field(p, "expert")
     check(
@@ -235,8 +291,10 @@ def previous_positions(db, c):
     previous = {}
     for calc in db.execute(
         """SELECT x.id, x.act, x.body FROM calculations x JOIN decisions d ON d.calc=x.id
-           WHERE x.cid=? AND x.stage<? AND d.verdict='approved' ORDER BY x.id""",
-        (c["id"], c["stage"]),
+           JOIN cases s ON s.id=x.cid JOIN case_contracts p ON p.cid=x.cid
+           WHERE s.event=? AND p.number=(SELECT number FROM case_contracts WHERE cid=?)
+             AND (x.cid!=? OR x.stage<?) AND d.verdict='approved' ORDER BY x.id""",
+        (c["event"], c["id"], c["id"], c["stage"]),
     ):
         for index, item in enumerate(json.loads(calc["body"]), 1):
             if item["included"]:
@@ -245,8 +303,6 @@ def previous_positions(db, c):
 
 
 def check_supplement(db, c, items):
-    if c["stage"] == 1:
-        return
     used = previous_positions(db, c)
     review = row(db, "SELECT file FROM reviews WHERE cid=? AND stage=?", c["id"], c["stage"])
     for item in items:
@@ -257,6 +313,8 @@ def check_supplement(db, c, items):
         check(key not in used,
               f"Позиция «{item['name']}» уже учтена (акт/строка {used.get(key)}). "
               "Исключите её из доплаты и укажите основание сравнения.")
+        if c["stage"] == 1:
+            continue
         check(review and item.get("review_file") == review["file"],
               "Требуется новый расчёт со сверкой доказательств")
         used[key] = item["source"]
@@ -267,7 +325,6 @@ def calculate(db, u, c, p):
     editable(db, c)
     act = latest(db, "inspections", c)
     check(act and not c["expert"], "Ожидается акт")
-    policy = json.loads(row(db, "SELECT body FROM policies WHERE cid=?", c["id"])[0])
     items = json.loads(act["body"])["lines"]
     lines = p.get("lines")
     check(
@@ -304,17 +361,9 @@ def calculate(db, u, c, p):
         for index, item in enumerate(items, 1):
             item["source"] = f"{act['id']}/{index}"
             item["review_file"] = review["file"]
-        check_supplement(db, c, items)
-    # Deductible applies to cumulative loss.
-    prev = row(
-        db,
-        """SELECT coalesce(sum(gross),0) gross,coalesce(sum(total),0) total FROM calculations x
-                JOIN decisions d ON d.calc=x.id WHERE x.cid=? AND x.stage<? AND verdict='approved'""",
-        c["id"],
-        c["stage"],
-    )
-    fee = min(gross, max(0, policy["deductible"] - prev["gross"]))
-    total = min(gross - fee, max(0, policy["limit"] - policy["used"] - prev["total"]))
+    check_supplement(db, c, items)
+    limits = exposure(db, c)
+    fee, total = priced(gross, limits)
     old = latest(db, "calculations", c)
     delta = total - old["total"] if old else total
     idx = db.execute(
@@ -333,6 +382,9 @@ def calculate(db, u, c, p):
             delta,
         ),
     ).lastrowid
+    db.execute("""INSERT INTO exposure(calc,number,prior_gross,committed,ceiling,remaining_fee)
+                  VALUES(:calc,:number,:prior_gross,:committed,:ceiling,:remaining_fee)""",
+               {"calc": idx, **limits})
     change(db, c, status="Согласование")
     return {"id": idx, "total": total, "note": f"Расчёт №{idx}"}
 
@@ -366,9 +418,11 @@ def evidence(db, u, c, out):
         return
     out["participants"] = rows(db, "SELECT * FROM participants WHERE cid=?", cid)
     out["amendments"] = rows(db, "SELECT * FROM amendments WHERE cid=?", cid)
-    snap = row(db, "SELECT * FROM policies WHERE cid=?", cid)
+    snap = row(db, "SELECT * FROM case_contracts WHERE cid=?", cid)
     out["policy"] = {**json.loads(snap["body"]), "at": snap["at"]} if snap else None
-    if c["stage"] > 1:
+    out["event_history"] = rows(db, "SELECT * FROM event_history WHERE cid=? ORDER BY id", cid)
+    if snap:
+        out["exposure"] = exposure(db, c)
         used = previous_positions(db, c)
         out["prior_sources"] = [
             used.get(position_key(item))
@@ -379,6 +433,8 @@ def evidence(db, u, c, out):
         for v in out[key]:
             v["body"] = json.loads(v["body"])
             if key == "calcs":
+                limits = row(db, "SELECT * FROM exposure WHERE calc=?", v["id"])
+                v["exposure"] = dict(limits) if limits else None
                 d = decision(db, v)
                 v["decision"] = dict(d) if d else None
                 v["documents"] = [
@@ -505,7 +561,7 @@ def amend(db, u, c, p):
         "Нужен материал дела",
     )
     check(
-        row(db, "SELECT 1 FROM policies WHERE cid=?", c["id"]), "Сначала нужен договор"
+        row(db, "SELECT 1 FROM case_contracts WHERE cid=?", c["id"]), "Сначала нужен договор"
     )
     db.execute(
         "INSERT INTO amendments(cid,file,object,impact,actor,at) VALUES(?,?,?,?,?,?)",

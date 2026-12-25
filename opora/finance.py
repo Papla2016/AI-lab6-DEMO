@@ -2,7 +2,7 @@ import hashlib
 import json
 import secrets
 
-from .claims import cents, check_supplement, decision, encode, latest, number, rounded
+from .claims import cents, check_supplement, decision, encode, latest, number, rounded, verify_exposure
 from .core import (
     action,
     audit,
@@ -88,6 +88,7 @@ def approve(db, u, c, p):
         "Ожидается расчёт",
     )
     check(calc["author"] != u["login"], "Автору запрещено согласование", 403)
+    verify_exposure(db, c, calc)
     check_supplement(db, c, json.loads(calc["body"]))
     total = calc["total"]
     previous = row(
