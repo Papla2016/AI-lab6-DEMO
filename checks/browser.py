@@ -47,6 +47,16 @@ with sync_playwright() as pw:
         return res.json()
 
     login("intake")
+    expect(page.get_by_role("heading", name="Рабочий стол")).to_be_visible()
+    expect(page.locator(".dashboard-metric")).to_have_count(4)
+    button("Реестр дел")
+    page.fill("#registry-query", "Квартира")
+    button("Найти")
+    expect(page.locator(".register-table tbody tr")).to_have_count(1)
+    button("CL17001")
+    expect(page.get_by_role("heading", name="CL17001", exact=True)).to_be_visible()
+    button("Рабочий стол")
+    expect(page.locator(".dashboard-metric")).to_have_count(4)
     button("+ Принять")
     cid = send("register", description="Залив квартиры", received="2027-03-15")["id"]
     login("adjuster")

@@ -3,7 +3,7 @@ import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -147,6 +147,51 @@ def queue(r: Request, q: str = ""):
                 (u["dept"], u["role"], u["login"], q, allow_contact, q.casefold()),
             )
         ]
+
+
+@api.get("/registry")
+def registry(
+    r: Request,
+    q: str = Query("", max_length=250),
+    status: str = Query("", max_length=64),
+    sort: str = Query("newest", pattern="^(newest|oldest|number|status)$"),
+    page: int = Query(1, ge=1, le=100000),
+    size: int = Query(20, ge=1, le=100),
+):
+    """Paged register and counts in the same access scope as the existing queue."""
+    ordering = {
+        "newest": "received DESC, rowid DESC",
+        "oldest": "received ASC, rowid ASC",
+        "number": "id ASC",
+        "status": "status ASC, id ASC",
+    }[sort]
+    with tx(r, False) as db:
+        u = user(db, r)
+        allow(u, "intake", "adjuster", "expert", "manager", "finance", "control", "lawyer")
+        db.create_function("fold", 1, lambda text: (text or "").casefold())
+        scope = "dept=? AND (? != 'expert' OR expert=?)"
+        base = (u["dept"], u["role"], u["login"])
+        counts = rows(
+            db, f"SELECT status, count(*) AS count FROM cases WHERE {scope} GROUP BY status ORDER BY status", *base
+        )
+        filtered = scope + """ AND (?='' OR status=?) AND
+            (?='' OR instr(fold(id || ' ' || description || ' ' || status || ' ' ||
+            coalesce(property,'') || ' ' || CASE WHEN ? THEN coalesce(contact,'') ELSE '' END),?)>0)"""
+        term = q.strip().casefold()
+        args = (*base, status, status, term, u["role"] not in ("expert", "control"), term)
+        total = row(db, f"SELECT count(*) AS count FROM cases WHERE {filtered}", *args)["count"]
+        result = db.execute(
+            f"SELECT * FROM cases WHERE {filtered} ORDER BY {ordering} LIMIT ? OFFSET ?",
+            (*args, size, (page - 1) * size),
+        )
+        return {
+            "items": [summary(c, u) for c in result],
+            "total": total,
+            "page": page,
+            "size": size,
+            "scope_total": sum(c["count"] for c in counts),
+            "statuses": counts,
+        }
 
 
 @api.get("/lookup/{cid}")

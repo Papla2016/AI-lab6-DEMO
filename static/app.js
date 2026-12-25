@@ -25,6 +25,8 @@ let me,
   cases = [],
   query = "",
   timer;
+let screen = "dashboard";
+let registryState = { q: "", status: "", sort: "newest", page: 1 };
 const roles = {
   intake: "Приём",
   adjuster: "Урегулирование",
@@ -184,6 +186,8 @@ function signIn() {
 async function start() {
   me = await api("/me");
   cid = sessionStorage.getItem("cid");
+  screen = cid ? "case" : "dashboard";
+  registryState = { q: "", status: "", sort: "newest", page: 1 };
   tab = "Обзор";
   query = "";
   await refresh();
@@ -255,7 +259,7 @@ function render() {
   root.innerHTML =
     '<div class="bar"><div class="top"><div class="row">' +
     brand +
-    '<span class="tag">Учебный стенд · MOCK</span></div><div class="row"><div><b>' +
+    '<span class="tag">Тестовый контур · MOCK</span></div><div class="row"><div class="user-identity"><b>' +
     esc(roles[me.login]) +
     "</b><br><small>" +
     esc(me.login) +
@@ -264,7 +268,19 @@ function render() {
     "</small></div>" +
     btn("refresh", "Обновить") +
     btn("logout", "Выйти") +
-    '</div></div></div><div class="page"></div>';
+    '</div></div></div><div class="product-shell"><nav class="workspace-nav" aria-label="Рабочее пространство"></nav><main class="page"></main></div>';
+  const navigation = is("admin")
+    ? [["admin", "Пользователи"]]
+    : [["dashboard", "Рабочий стол"], ["registry", "Реестр дел"], ["case", "Карточка дела"]];
+  $(".workspace-nav").innerHTML =
+    '<div class="nav-caption">Рабочее пространство</div>' +
+    navigation.map(([key, name]) =>
+      '<button type="button" class="workspace-link ' +
+      (screen === key || (key === "admin" && is("admin")) ? "current" : "") +
+      '" data-action="workspace" data-key="' + key + '">' +
+      '<span class="nav-dot" aria-hidden="true"></span>' + esc(name) + '</button>'
+    ).join("") +
+    '<div class="nav-foot"><span class="connection-dot"></span> Синтетические данные</div>';
   if (is("admin")) {
     $(".page").innerHTML = box(
       "Доступ сотрудников",
@@ -283,6 +299,10 @@ function render() {
         )
         .join(""),
     );
+    return;
+  }
+  if (screen !== "case") {
+    renderWorkspace();
     return;
   }
   const sidebar =
@@ -347,7 +367,7 @@ function render() {
         "</div>"
       : "";
     body =
-      '<div class="toolbar"><h1>' +
+      '<div class="case-crumb">Реестр дел / Карточка</div><div class="toolbar"><h1>' +
       esc(c.id) +
       '</h1><div class="row"><small>Этап ' +
       c.stage +
@@ -356,6 +376,7 @@ function render() {
       '</small><span class="badge">' +
       esc(c.status) +
       "</span></div></div>" +
+      '<p class="case-subtitle">' + esc(c.description) + "</p>" +
       metrics +
       '<div class="tabs">' +
       nav.map((v) => btn("tab", v, v, v === tab ? "active" : "")).join("") +
@@ -395,6 +416,81 @@ function render() {
     $("#list").innerHTML = list();
   };
 }
+const statusColor = (value) => ({
+  Закрыто: "done", Утверждено: "done", Оплата: "blue", Согласование: "amber",
+  Доработка: "red", Уточнение: "amber", Осмотр: "blue", Пересмотр: "blue",
+}[value] || "neutral");
+const badge = (value) => '<span class="state ' + statusColor(value) + '">' + esc(value) + '</span>';
+
+function workspaceTable(items) {
+  if (!items.length) return '<div class="empty"><h3>Дела не найдены</h3><p>Попробуйте изменить параметры поиска.</p></div>';
+  return '<div class="scroll"><table class="register-table"><thead><tr>' +
+    ["Номер дела", "Объект / событие", "Статус", "Дата приёма", "Ответственный"].map(h => '<th>' + h + '</th>').join("") +
+    '</tr></thead><tbody>' + items.map(x =>
+      '<tr><td>' + btn("pick", x.id, x.id, "case-link") + '</td><td><strong>' +
+      esc(x.description) + '</strong><small>' + esc(x.property) + '</small></td><td>' +
+      badge(x.status) + '</td><td class="nowrap">' + esc(x.received) + '</td><td>' +
+      esc(x.owner) + '</td></tr>').join("") + '</tbody></table></div>';
+}
+
+async function renderWorkspace() {
+  const page = $(".page");
+  const mode = screen;
+  const registry = mode === "registry";
+  page.innerHTML = '<div class="section-head"><div><h1>' +
+    (registry ? "Реестр страховых дел" : "Рабочий стол") +
+    '</h1><p>' + (registry ? "Поиск и управление обращениями" : "Состояние доступных вам страховых дел") +
+    '</p></div>' + (is("intake") ? btn("new", "+ Принять", "", "primary") : "") +
+    '</div><div class="workspace-content" aria-live="polite"><div class="loading">Загрузка данных…</div></div>';
+  const content = page.querySelector(".workspace-content");
+  try {
+    const params = new URLSearchParams(registry ? registryState : { size: 6 });
+    const data = await api("/registry?" + params);
+    if (!content.isConnected || screen !== mode) return;
+    if (registry) {
+      const pagination = Math.max(1, Math.ceil(data.total / data.size));
+      const options = [["", "Все статусы"], ...data.statuses.map(x => [x.status, x.status])];
+      if (registryState.status && !options.some(x => x[0] === registryState.status)) options.push([registryState.status, registryState.status]);
+      const option = ([key, label], selected) => '<option value="' + esc(key) + '"' +
+        (key === selected ? " selected" : "") + '>' + esc(label) + '</option>';
+      content.innerHTML = '<section class="box registry-box"><div class="filterbar">' +
+        '<label>Поиск<input id="registry-query" placeholder="Номер, объект, событие" value="' + esc(registryState.q) + '" maxlength="250"></label>' +
+        '<label>Статус<select id="registry-status">' + options.map(x => option(x, registryState.status)).join("") + '</select></label>' +
+        '<label>Сортировка<select id="registry-sort">' + [["newest","Сначала новые"],["oldest","Сначала старые"],["number","По номеру"],["status","По статусу"]].map(x => option(x, registryState.sort)).join("") +
+        '</select></label>' + btn("registry-search", "Найти", "", "primary") +
+        '</div><div class="register-summary">Найдено <strong>' + data.total +
+        '</strong> из ' + data.scope_total + ' доступных дел</div>' +
+        workspaceTable(data.items) + '<div class="pagination"><span>Страница ' + data.page + ' из ' +
+        pagination + '</span><div class="row">' +
+        (data.page > 1 ? btn("registry-page", "Назад", data.page - 1) : "") +
+        (data.page < pagination ? btn("registry-page", "Далее", data.page + 1) : "") + '</div></div></section>';
+      $("#registry-query").onkeydown = e => { if(e.key === "Enter") { e.preventDefault(); page.querySelector('[data-action="registry-search"]').click(); } };
+      return;
+    }
+    const count = status => data.statuses.find(x => x.status === status)?.count || 0;
+    const closed = count("Закрыто");
+    const metrics = [
+      ["Всего доступно", data.scope_total, ""],
+      ["Новые обращения", count("Принято"), "Принято"],
+      ["На согласовании", count("Согласование"), "Согласование"],
+      ["Закрытые", closed, "Закрыто"],
+    ];
+    content.innerHTML = '<div class="dashboard-metrics">' +
+      metrics.map(([label, value, key]) => '<button class="dashboard-metric" data-action="status-filter" data-key="' +
+        esc(key) + '"><span>' + esc(label) + '</span><strong>' + value + '</strong><small>Открыть в реестре →</small></button>').join("") +
+      '</div><div class="dashboard-grid"><section class="box"><div class="toolbar"><h2>Последние обращения</h2>' +
+      btn("workspace", "Все дела", "registry", "light") + '</div>' + workspaceTable(data.items) +
+      '</section><section class="box distribution"><h2>Распределение по статусам</h2>' +
+      (data.statuses.length ? data.statuses.map(x => '<button class="status-row" data-action="status-filter" data-key="' +
+        esc(x.status) + '"><span>' + badge(x.status) + '</span><strong>' + x.count +
+        '</strong></button><progress max="' + Math.max(1, data.scope_total) + '" value="' +
+        x.count + '"></progress>').join("") : '<p>Нет доступных дел</p>') +
+      '<p class="scope-note">Показатели ограничены вашей ролью и подразделением.</p></section></div>';
+  } catch (err) {
+    if (content.isConnected) content.innerHTML = '<div class="note">' + esc(err.message) + '</div>' + btn("workspace", "Повторить", mode);
+  }
+}
+
 function overview() {
   let html = box(
     "Карточка обращения",
@@ -1083,13 +1179,38 @@ root.addEventListener("click", async (e) => {
   try {
     if (a === "pick") {
       query = "";
+      screen = "case";
       cid = k;
       tab = "Обзор";
       await refresh();
     }
     if (a === "tab" || a === "new") {
+      screen = "case";
       tab = k || "new";
       render();
+    }
+    if (a === "workspace") {
+      screen = k;
+      if (k === "case") tab = "Обзор";
+      render();
+    }
+    if (a === "status-filter") {
+      registryState = { q: "", status: k, sort: "newest", page: 1 };
+      screen = "registry";
+      render();
+    }
+    if (a === "registry-search") {
+      registryState = {
+        q: $("#registry-query").value,
+        status: $("#registry-status").value,
+        sort: $("#registry-sort").value,
+        page: 1,
+      };
+      renderWorkspace();
+    }
+    if (a === "registry-page") {
+      registryState.page = Number(k);
+      renderWorkspace();
     }
     if (a === "logout") {
       await api("/logout", {});
@@ -1122,6 +1243,7 @@ root.addEventListener("submit", async (e) => {
       return;
     }
     if (op === "register") {
+      screen = "case";
       cid = (await api("/cases", data)).id;
       tab = "Обзор";
     } else if (op === "upload") {
