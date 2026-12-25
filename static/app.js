@@ -843,7 +843,7 @@ function calculate() {
         hidden("act", a.id) +
           a.body.lines
             .map(
-              (l) =>
+              (l, index) =>
                 '<div class="line item"><b>' +
                 esc(l.name) +
                 " · " +
@@ -851,15 +851,19 @@ function calculate() {
                 " " +
                 esc(l.unit) +
                 "</b>" +
+                (c.prior_sources?.[index]
+                  ? '<p class="note">Ранее признано · акт/строка ' + esc(c.prior_sources[index]) + '</p>'
+                  : "") +
                 grid(
-                  tick("included", "Включить", true) +
+                  tick("included", "Включить", !c.prior_sources?.[index]) +
                     money("price", "Цена, ₽", l.price / 100) +
                     money("wear", "Износ от 0 до 1", 0) +
                     reason(),
                 ) +
                 "</div>",
             )
-            .join(""),
+            .join("") +
+          (c.stage > 1 ? tick("compared", "Сверены прежние акты и доказательства. Включён только новый ущерб") : ""),
         "Сохранить и направить",
       ),
     );
@@ -1257,6 +1261,7 @@ root.addEventListener("submit", async (e) => {
         data.position = +data.position;
       }
       if (data.confirm) data.confirm = true;
+      if (data.compared) data.compared = true;
       if (["act", "calculate", "allocate"].includes(op)) {
         data[op === "allocate" ? "parts" : "lines"] = [
           ...f.querySelectorAll(".item"),

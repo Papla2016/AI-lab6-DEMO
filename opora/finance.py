@@ -1,6 +1,7 @@
+import json
 import secrets
 
-from .claims import cents, decision, encode, latest, number, rounded
+from .claims import cents, check_supplement, decision, encode, latest, number, rounded
 from .core import (
     action,
     audit,
@@ -86,6 +87,7 @@ def approve(db, u, c, p):
         "Ожидается расчёт",
     )
     check(calc["author"] != u["login"], "Автору запрещено согласование", 403)
+    check_supplement(db, c, json.loads(calc["body"]))
     total = calc["total"]
     previous = row(
         db,

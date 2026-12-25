@@ -1,6 +1,7 @@
 import hashlib
 import json
 import secrets
+import unicodedata
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
@@ -224,6 +225,43 @@ def inspection(db, u, c, p):
     return {"note": f"Акт №{act}"}
 
 
+def position_key(item):
+    # The current product has two object codes. Monetary values are not identity.
+    name = unicodedata.normalize("NFKC", item["name"]).casefold().replace("ё", "е")
+    return item["object"], "".join(ch for ch in name if ch.isalnum())
+
+
+def previous_positions(db, c):
+    previous = {}
+    for calc in db.execute(
+        """SELECT x.id, x.act, x.body FROM calculations x JOIN decisions d ON d.calc=x.id
+           WHERE x.cid=? AND x.stage<? AND d.verdict='approved' ORDER BY x.id""",
+        (c["id"], c["stage"]),
+    ):
+        for index, item in enumerate(json.loads(calc["body"]), 1):
+            if item["included"]:
+                previous[position_key(item)] = f"{calc['act']}/{index}"
+    return previous
+
+
+def check_supplement(db, c, items):
+    if c["stage"] == 1:
+        return
+    used = previous_positions(db, c)
+    review = row(db, "SELECT file FROM reviews WHERE cid=? AND stage=?", c["id"], c["stage"])
+    for item in items:
+        if not item["included"]:
+            continue
+        key = position_key(item)
+        check(key[1], "Уточните наименование повреждения")
+        check(key not in used,
+              f"Позиция «{item['name']}» уже учтена (акт/строка {used.get(key)}). "
+              "Исключите её из доплаты и укажите основание сравнения.")
+        check(review and item.get("review_file") == review["file"],
+              "Требуется новый расчёт со сверкой доказательств")
+        used[key] = item["source"]
+
+
 @action("calculate", "adjuster")
 def calculate(db, u, c, p):
     editable(db, c)
@@ -259,7 +297,15 @@ def calculate(db, u, c, p):
             amount=amount,
         )
         gross += amount
-    # Supplemental acts contain new damage only. Deductible applies to cumulative loss.
+    if c["stage"] > 1:
+        check(p.get("compared") is True, "Сопоставьте позиции с ранее признанным ущербом")
+        review = row(db, "SELECT file FROM reviews WHERE cid=? AND stage=?", c["id"], c["stage"])
+        check(review, "Нет основания пересмотра")
+        for index, item in enumerate(items, 1):
+            item["source"] = f"{act['id']}/{index}"
+            item["review_file"] = review["file"]
+        check_supplement(db, c, items)
+    # Deductible applies to cumulative loss.
     prev = row(
         db,
         """SELECT coalesce(sum(gross),0) gross,coalesce(sum(total),0) total FROM calculations x
@@ -322,6 +368,12 @@ def evidence(db, u, c, out):
     out["amendments"] = rows(db, "SELECT * FROM amendments WHERE cid=?", cid)
     snap = row(db, "SELECT * FROM policies WHERE cid=?", cid)
     out["policy"] = {**json.loads(snap["body"]), "at": snap["at"]} if snap else None
+    if c["stage"] > 1:
+        used = previous_positions(db, c)
+        out["prior_sources"] = [
+            used.get(position_key(item))
+            for item in json.loads((latest(db, "inspections", c) or {"body": "{}"})["body"]).get("lines", [])
+        ]
     for key, table in [("acts", "inspections"), ("calcs", "calculations")]:
         out[key] = rows(db, f"SELECT * FROM {table} WHERE cid=? ORDER BY id", cid)
         for v in out[key]:

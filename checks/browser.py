@@ -194,7 +194,7 @@ with sync_playwright() as pw:
     )
     login("reviewer")
     button("Расчёт")
-    assert send("calculate", reason="Подтверждено")["total"] == 900000
+    assert send("calculate", reason="Подтверждено", compared=True)["total"] == 900000
     login("manager")
     button("Расчёт")
     send("approve", reason="Подтверждаю")

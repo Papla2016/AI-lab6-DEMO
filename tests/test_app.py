@@ -69,7 +69,7 @@ class Workflow(unittest.TestCase):
         with sqlite3.connect(self.home / "base.db") as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM cases").fetchone()[0], 5)
 
-    def act(self, amount=260000):
+    def act(self, amount=260000, supplemental=False):
         self.login(getattr(self, "owner", "adjuster"))
         if not self.detail()["policy"]:
             self.do(
@@ -90,6 +90,9 @@ class Workflow(unittest.TestCase):
                 ("Обогреватель", "Имущество", 500),
             ]
         ]
+        if supplemental:
+            # Distinct additional damage. The old positions are replayed in test_safeguards.
+            lines[0]["name"], lines[1]["name"] = "Перекрытие", "Тумба"
         self.do(
             "act",
             lines=lines,
@@ -111,7 +114,7 @@ class Workflow(unittest.TestCase):
         self.act_id = self.detail()["acts"][-1]["id"]
 
     def calc(self):
-        return self.do("calculate", act=self.act_id, lines=self.lines)
+        return self.do("calculate", act=self.act_id, lines=self.lines, compared=True)
 
     def test_intake(self):
         self.login("intake")
@@ -165,8 +168,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual([x["result"] for x in results].count("Принят"), 7)
         self.assertEqual(len(self.detail()["files"]), 9)
 
-    def approved(self, amount=260000, share="1"):
-        self.act(amount)
+    def approved(self, amount=260000, share="1", supplemental=False):
+        self.act(amount, supplemental)
         self.calc()
         self.do("approve", 403, reason="Сам")
         self.login("manager")
@@ -312,7 +315,7 @@ class Workflow(unittest.TestCase):
         self.do("reopen", 422, reviewer="adjuster", **params)
         self.do("reopen", reviewer="reviewer", **params)
         self.owner = "reviewer"
-        self.approved(9000)
+        self.approved(9000, supplemental=True)
         self.assertEqual(self.detail()["calcs"][-1]["total"], 900000)
         self.assertEqual(len(self.detail()["orders"]), 2)
         oid = self.issue(9000)
