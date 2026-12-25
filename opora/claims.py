@@ -71,7 +71,7 @@ def decision(db, calc):
 def editable(db, c):
     d = decision(db, latest(db, "calculations", c))
     check(
-        not d or d["verdict"] != "approved", "Уже утверждено. Требуется отдельный этап"
+        not d or d["verdict"] not in ("approved","declined"), "Уже утверждено. Требуется отдельный этап"
     )
 
 
@@ -460,6 +460,9 @@ def evidence(db, u, c, out):
             if key == "calcs":
                 limits = row(db, "SELECT * FROM exposure WHERE calc=?", v["id"])
                 v["exposure"] = dict(limits) if limits else None
+                if u["role"] in ("manager","control"):
+                    proof=row(db,"SELECT body FROM route_history WHERE calc=?",v["id"])
+                    v["route"]=json.loads(proof["body"]) if proof else None
                 d = decision(db, v)
                 v["decision"] = dict(d) if d else None
                 v["documents"] = [

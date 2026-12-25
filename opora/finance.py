@@ -80,41 +80,57 @@ def transfer(db, u, c, p):
         movement(db, u, c, comp, "Перенос", x, reason, key)
 
 
-@action("approve", "manager")
-def approve(db, u, c, p):
-    calc = latest(db, "calculations", c)
-    check(
-        calc and c["status"] == "Согласование" and not decision(db, calc),
-        "Ожидается расчёт",
-    )
-    check(calc["author"] != u["login"], "Автору запрещено согласование", 403)
-    verify_exposure(db, c, calc)
-    check_supplement(db, c, json.loads(calc["body"]))
-    total = calc["total"]
+def route(db,c,calc,decline=False):
     previous = row(
         db,
         """SELECT coalesce(sum(x.total),0) FROM calculations x JOIN decisions d ON d.calc=x.id
                      JOIN cases c ON c.id=x.cid WHERE c.event=? AND verdict='approved' """,
         c["event"],
     )[0]
-    check(
-        previous + total <= 200000000, "Превышен учебный лимит руководителя на событие"
-    )
-    reason = field(p, "reason")
-    db.execute(
-        "INSERT INTO decisions VALUES(?,?,?,?,?,?)",
-        (
-            calc["id"],
-            u["login"],
-            now(),
-            "approved",
-            reason,
-            f"М1 · сумма события {previous + total} коп.",
-        ),
-    )
-    movement(db, u, c, MAIN, "Утверждение", total - (balance(db, c, MAIN) or 0), reason)
-    change(db, c, status="Утверждено")
-    return {"note": f"Расчёт №{calc['id']} · " + reason}
+    positions=json.loads(calc["body"])
+    accepted=[i for i,x in enumerate(positions,1) if x["included"] and not decline]
+    excluded=[i for i in range(1,len(positions)+1) if i not in accepted]
+    return {"version":"М1","event":c["event"],"role":"manager","limit":200000000,
+            "previous":previous,"requested":calc["total"], "accepted":accepted,
+            "excluded":excluded,"partial":bool(excluded and accepted),"property":c["property"]}
+
+
+@action("approve", "manager")
+def approve(db,u,c,p):
+    return conclude(db,u,c,p,False)
+
+
+@action("decline", "manager")
+def decline(db,u,c,p):
+    return conclude(db,u,c,p,True)
+
+
+def conclude(db,u,c,p,decline):
+    calc = latest(db, "calculations", c)
+    check(calc and c["status"] == "Согласование" and not decision(db, calc),
+          "Ожидается расчёт")
+    check(calc["author"] != u["login"], "Автору запрещено согласование", 403)
+    verify_exposure(db, c, calc)
+    check_supplement(db, c, json.loads(calc["body"]))
+    proof=route(db,c,calc,decline)
+    check(proof["previous"] + proof["requested"] <= proof["limit"],
+          "Превышен учебный лимит руководителя на событие")
+    total=0 if decline else calc["total"]
+    reason=field(p,"reason")
+    db.execute("INSERT INTO decisions VALUES(?,?,?,?,?,?)",
+        (calc["id"],u["login"],now(),"declined" if decline else "approved",
+         reason,proof["version"]))
+    db.execute("INSERT INTO route_history VALUES(?,?)",(calc["id"],encode(proof)))
+    movement(db,u,c,MAIN,"Отказ" if decline else "Утверждение",total-(balance(db,c,MAIN) or 0),reason)
+    change(db,c,status="Отказано" if decline else "Утверждено")
+    return {"note":f"Расчёт №{calc['id']} · {reason}"}
+
+
+def final_calc(db,c):
+    calc=latest(db,"calculations",c)
+    d=decision(db,calc)
+    check(d and d["verdict"] in ("approved","declined"),"Нет окончательного решения")
+    return calc
 
 
 def approved(db, c):
@@ -523,7 +539,8 @@ def bank(db, u, c, p):
 
 @action("close", "adjuster")
 def close(db, u, c, p):
-    calc = approved(db, c)
+    calc = final_calc(db,c)
+    obligation = calc["total"] if decision(db,calc)["verdict"]=="approved" else 0
     cid = c["id"]
     check(
         not row(
@@ -563,7 +580,7 @@ def close(db, u, c, p):
         c["stage"],
         MAIN,
     )[0]
-    check(paid == calc["total"], "Не погашено обязательство")
+    check(paid == obligation, "Не погашено обязательство")
     db.execute(
         "INSERT INTO closings VALUES(?,?,?,?,?,?)",
         (cid, c["stage"], now(), u["login"], field(p, "reason"), paid),
@@ -576,6 +593,10 @@ def financial(db, u, c, out):
     if u["role"] in ("expert", "intake"):
         return
     cid = c["id"]
+    if u["role"] in ("manager","control") and c["status"]=="Согласование":
+        calc=latest(db,"calculations",c)
+        if calc:
+            out["route_preview"]=route(db,c,calc)
     out["rights"] = rights(db, c)
     for right in out["rights"]:
         right["valid"] = bool(not right["revoked"] and valid_person(db, c, right))
@@ -685,7 +706,7 @@ def reopen(db, u, c, p):
             reviewer,
             c["dept"],
         )
-        and reviewer != approved(db, c)["author"],
+        and reviewer != final_calc(db, c)["author"],
         "Назначьте независимого проверяющего",
     )
     f = row(

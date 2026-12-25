@@ -268,7 +268,7 @@ def command(cid: str, op: str, p: dict, r: Request):
                     return replay
             check(closed or c["status"] != "Закрыто", "Нужен пересмотр дела")
             check(c["rev"] == p.get("rev"), "Дело изменилось. Обновите карточку", 409)
-            if op in ("approve", "send", "close"):
+            if op in ("approve", "decline", "send", "close"):
                 check(
                     not row(
                         db,
@@ -291,7 +291,7 @@ def command(cid: str, op: str, p: dict, r: Request):
             result = fn(db, u, c, p) or {}
             if op == "send" and r.app.state.bank_url:
                 exchange.enqueue(db, c, p)
-            if op == "approve":
+            if op in ("approve","decline"):
                 verified_files(
                     db, c, r.app.state.home, latest(db, "calculations", c)["id"]
                 )

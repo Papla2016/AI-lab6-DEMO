@@ -124,3 +124,5 @@ CREATE TABLE IF NOT EXISTS visits(
  start TEXT NOT NULL,end TEXT NOT NULL,start_utc TEXT NOT NULL,end_utc TEXT NOT NULL,reason TEXT NOT NULL,
  confirmed TEXT, state TEXT NOT NULL,cancellation TEXT,ended TEXT,ended_by TEXT REFERENCES users);
 CREATE UNIQUE INDEX IF NOT EXISTS active_visit ON visits(cid) WHERE ended IS NULL;
+
+CREATE TABLE IF NOT EXISTS route_history(calc INTEGER PRIMARY KEY REFERENCES decisions, body TEXT NOT NULL);

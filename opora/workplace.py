@@ -137,7 +137,7 @@ SOURCES = {
             WHEN 'Покрытие' THEN 'Назначить осмотр' WHEN 'Осмотр' THEN 'Передать акт'
             WHEN 'Акт получен' THEN 'Подготовить расчёт' WHEN 'Доработка' THEN 'Доработать расчёт'
             WHEN 'Согласование' THEN 'Рассмотреть расчёт' WHEN 'Утверждено' THEN 'Проверить распределение'
-            WHEN 'Оплата' THEN 'Сверить исполнение' WHEN 'Пересмотр' THEN 'Провести пересмотр' END title,
+            WHEN 'Отказано' THEN 'Оформить заключение' WHEN 'Оплата' THEN 'Сверить исполнение' WHEN 'Пересмотр' THEN 'Провести пересмотр' END title,
           CASE WHEN status IN ('Осмотр','Покрытие','Пересмотр') THEN 'Осмотр'
             WHEN status IN ('Акт получен','Доработка','Согласование') THEN 'Расчёт'
             WHEN status IN ('Оплата','Утверждено') THEN 'Финансы' ELSE 'Обзор' END tab,
@@ -194,7 +194,7 @@ def handover(db,u,c,p):
           "Укажите другого активного урегулировщика подразделения")
     if c["stage"]>1:
         check(not row(db,"""SELECT 1 FROM calculations x JOIN decisions d ON d.calc=x.id
-                          WHERE x.cid=? AND x.stage=? AND x.author=? AND d.verdict='approved'""",
+                          WHERE x.cid=? AND x.stage=? AND x.author=? AND d.verdict IN ('approved','declined')""",
                       c["id"],c["stage"]-1,name),
               "Сохраните независимость пересмотра")
     reason=field(p,"reason")

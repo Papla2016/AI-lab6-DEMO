@@ -11,8 +11,8 @@ REVIEW = "Сверка · расхождение обязательств и р�
 
 def snapshot(db, c):
     cid = c["id"]
-    calc = row(db, """SELECT x.total FROM calculations x JOIN decisions d ON d.calc=x.id
-                WHERE x.cid=? AND x.stage=? AND d.verdict='approved'""", cid, c["stage"])
+    calc = row(db, """SELECT CASE d.verdict WHEN 'approved' THEN x.total ELSE 0 END total FROM calculations x JOIN decisions d ON d.calc=x.id
+                WHERE x.cid=? AND x.stage=? AND d.verdict IN ('approved','declined')""", cid, c["stage"])
     orders = rows(db, """SELECT amount,state FROM orders WHERE cid=? AND stage=?
                        AND component=? AND state!='Заменено'""", cid,c["stage"],finance.MAIN)
     paid = sum(o["amount"] for o in orders if o["state"] == "Проведено")

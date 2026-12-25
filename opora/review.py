@@ -19,7 +19,7 @@ def complain(db, u, c, p):
     )
     calc = row(
         db,
-        "SELECT x.* FROM calculations x JOIN decisions d ON d.calc=x.id WHERE x.cid=? AND x.id=? AND d.verdict='approved'",
+        "SELECT x.* FROM calculations x JOIN decisions d ON d.calc=x.id WHERE x.cid=? AND x.id=? AND d.verdict IN ('approved','declined')",
         c["id"],
         p["calc"],
     )
@@ -257,7 +257,7 @@ def extra(db, u, c, out):
     cid = c["id"]
     out["targets"] = rows(
         db,
-        "SELECT x.id,x.stage FROM calculations x JOIN decisions d ON d.calc=x.id WHERE x.cid=? AND d.verdict='approved'",
+        "SELECT x.id,x.stage FROM calculations x JOIN decisions d ON d.calc=x.id WHERE x.cid=? AND d.verdict IN ('approved','declined')",
         cid,
     )
     if u["role"] == "intake":

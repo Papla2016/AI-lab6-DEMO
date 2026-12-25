@@ -350,7 +350,7 @@ const statusColor = (value) => ({
   Проведено: "done", Просрочено: "red", Выполнено: "done", Отказ: "red", Отправлено: "blue",
   Проверка: "amber", Назначено: "blue", Принято: "blue", Покрытие: "done",
   Закрыто: "done", Утверждено: "done", Оплата: "blue", Согласование: "amber",
-  Доработка: "red", Уточнение: "amber", Осмотр: "blue", Пересмотр: "blue",
+  Отказано: "red", Доработка: "red", Уточнение: "amber", Осмотр: "blue", Пересмотр: "blue",
 }[value] || "neutral");
 const badge = (value) => '<span class="state ' + statusColor(value) + '">' + esc(value) + '</span>';
 
@@ -442,6 +442,7 @@ function overview() {
         Согласование: "Решение руководителя",
         Доработка: "Новая версия расчёта",
         Утверждено: "Распределить сумму",
+        Отказано: "Подготовить заключение",
         Оплата: "Проверить движения и закрытие",
         Закрыто: "Архив и пересмотр",
         Пересмотр: "Дополнительный осмотр",
@@ -587,7 +588,7 @@ function overview() {
   if (
     c.status !== "Закрыто" &&
     mine() &&
-    current()?.decision?.verdict === "approved"
+    ["approved","declined"].includes(current()?.decision?.verdict)
   )
     html += box(
       "Закрытие дела",
@@ -723,7 +724,7 @@ function acts() {
     (mine() || is("manager")) &&
     c.policy &&
     c.status !== "Закрыто" &&
-    current()?.decision?.verdict !== "approved"
+    !["approved","declined"].includes(current()?.decision?.verdict)
   )
     html += box(
       "Поручение эксперту",
@@ -777,6 +778,13 @@ function actLine(n = "", q = 1, p = 0, f = false) {
 function current() {
   return c.calcs.filter((x) => x.stage === c.stage).at(-1);
 }
+function routeInfo(r) {
+  if (!r) return "";
+  return info({"Маршрут":r.version + " · учебный", "Предел на событие":rub(r.limit),
+    "Учтено по событию":rub(r.previous), "С учётом расчёта":rub(r.previous+r.requested),
+    "Принятые позиции":r.accepted.join(", ") || "—", "Исключённые позиции":r.excluded.join(", ") || "—"}) +
+    (r.previous+r.requested > r.limit ? '<p class="note">Заявленная сумма выше полномочий. Требуется отдельное решение.</p>' : "");
+}
 function calculate() {
   let html =
     c.stage > 1
@@ -787,19 +795,20 @@ function calculate() {
   if (v && !v.decision && is("manager") && c.status === "Согласование")
     html += box(
       "Решение руководителя",
-      form("approve", grid(reason()), "Утвердить расчёт") +
+      routeInfo(c.route_preview) + form("approve", grid(reason()), "Утвердить расчёт") +
         form(
           "return",
           grid(input("reason", "Замечание")),
           "Вернуть на доработку",
-        ),
+        ) + '<details><summary>Отказать по заявленному ущербу</summary>' +
+        form("decline",grid(input("reason","Основание отказа")), "Оформить отказ") + '</details>',
     );
   if (
     mine() &&
     a &&
     !c.expert &&
     c.status !== "Закрыто" &&
-    v?.decision?.verdict !== "approved"
+    !["approved","declined"].includes(v?.decision?.verdict)
   )
     html += box(
       "Оценка по акту №" + a.id,
@@ -848,15 +857,15 @@ function calculate() {
               ...(x.exposure ? {"Лимит до расчёта": rub(x.exposure.ceiling - x.exposure.committed)} : {}),
               Решение: x.decision
                 ? (x.decision.verdict === "approved"
-                    ? "Утверждено"
-                    : "Возврат") +
+                    ? (x.route?.partial ? "Частично утверждено" : "Утверждено")
+                    : x.decision.verdict === "declined" ? "Отказано" : "Возврат") +
                   " · " +
                   x.decision.actor +
                   " · " +
                   x.decision.comment
                 : "Без решения",
             }) +
-              table(
+              routeInfo(x.route) + table(
                 ["Позиция", "Цена", "Износ", "Признано", "Основание"],
                 x.body.map((l) => [
                   l.name,
